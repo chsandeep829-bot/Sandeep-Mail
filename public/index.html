@@ -11,17 +11,42 @@
 </head>
 <body>
   <div id="loginView" class="login-wrap">
-    <form id="loginForm" class="login-card">
+    <div class="login-card">
       <div class="brand-mark">S</div>
       <p class="eyebrow">SANDEEP DEVELOPMENTS</p>
       <h1>Sandeep Mail</h1>
-      <p class="muted">Sign in to your Sandeep Mail workspace.</p>
-      <label>Email address<input name="email" type="email" autocomplete="username" required placeholder="you@example.com"></label>
-      <label>Password<input name="password" type="password" autocomplete="current-password" required placeholder="Your password"></label>
-      <button class="primary" type="submit">Sign in</button>
-      <p id="loginError" class="error" role="alert"></p>
-      <p class="fine">Admin and customer sign-in · <a href="/portal.html" style="color:#69d5ff">Create a customer account</a></p>
-    </form>
+      <p class="muted">One sign-in for administrators and customers.</p>
+      <form id="loginForm">
+        <label>Email address<input name="email" type="email" autocomplete="username" required placeholder="you@example.com"></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required placeholder="Your password"></label>
+        <button class="primary" type="submit">Sign in</button>
+        <p id="loginError" class="error" role="alert"></p>
+        <p class="fine"><button type="button" class="text-link" id="showForgot">Forgot password?</button> · <button type="button" class="text-link" id="showRegister">Create account</button></p>
+      </form>
+      <form id="registerForm" class="hidden">
+        <h2>Create customer account</h2>
+        <label>Work email<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+        <label>Password (12+ characters)<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+        <label>Workspace name<input name="workspaceName" maxlength="100" required placeholder="Your company or project"></label>
+        <button class="primary" type="submit">Create account</button>
+        <p id="registerMessage" class="error" role="status"></p>
+        <p class="fine"><button type="button" class="text-link" id="backToLoginFromRegister">Back to sign in</button></p>
+      </form>
+      <form id="forgotForm" class="hidden">
+        <h2>Reset your password</h2>
+        <p class="muted">Enter your customer account email. If it exists, we’ll send a reset link.</p>
+        <label>Email address<input name="email" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+        <button class="primary" type="submit">Send reset link</button>
+        <p id="forgotMessage" class="error" role="status"></p>
+        <p class="fine"><button type="button" class="text-link" id="backToLoginFromForgot">Back to sign in</button></p>
+      </form>
+      <form id="resetForm" class="hidden">
+        <h2>Choose a new password</h2>
+        <label>New password (12+ characters)<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+        <button class="primary" type="submit">Update password</button>
+        <p id="resetMessage" class="error" role="status"></p>
+      </form>
+    </div>
   </div>
   <div id="appView" class="app-shell hidden">
     <aside class="sidebar">
