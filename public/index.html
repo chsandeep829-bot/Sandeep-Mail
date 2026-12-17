@@ -42,11 +42,13 @@
         <div id="postalNotice" class="notice hidden">Postal is not configured yet. Add your Postal URL and server API key to the environment settings.</div>
         <div class="stats">
           <article class="stat"><span>Total requests</span><strong id="totalCount">0</strong><small>Recorded by this workspace</small></article>
-          <article class="stat"><span>Accepted by Postal</span><strong id="sentCount">0</strong><small>Accepted, not guaranteed inbox delivery</small></article>
+          <article class="stat"><span>Accepted by Postal</span><strong id="sentCount">0</strong><small>Waiting for delivery event</small></article>
+          <article class="stat"><span>Delivered</span><strong id="deliveredCount">0</strong><small>Recipient server accepted</small></article>
+          <article class="stat"><span>Bounced</span><strong id="bouncedCount">0</strong><small>Review invalid addresses</small></article>
           <article class="stat"><span>Failed requests</span><strong id="failedCount">0</strong><small>Review the activity log</small></article>
         </div>
         <div class="section-head"><div><h3>Recent activity</h3><p>Latest email requests</p></div><button class="secondary" data-go="logs">View all activity</button></div>
-        <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Subject</th><th>Status</th><th>Date</th></tr></thead><tbody id="recentRows"><tr><td colspan="4">No activity yet.</td></tr></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Subject</th><th>Request</th><th>Delivery</th><th>Date</th></tr></thead><tbody id="recentRows"><tr><td colspan="5">No activity yet.</td></tr></tbody></table></div>
       </section>
       <section id="composePage" class="page hidden">
         <div class="section-head"><div><h3>Compose email</h3><p>Send through your configured Postal server.</p></div></div>
@@ -76,7 +78,7 @@
           <label>Search<input id="logSearch" type="search" placeholder="Recipient, sender, subject or message ID"></label>
           <label>Status<select id="logStatus"><option value="">All statuses</option><option value="sent">Accepted by Postal</option><option value="failed">Failed</option></select></label>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Sender</th><th>Subject</th><th>Status</th><th>Postal ID / Error</th><th>Date</th></tr></thead><tbody id="logRows"><tr><td colspan="6">No activity yet.</td></tr></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Sender</th><th>Subject</th><th>Request</th><th>Delivery</th><th>Details / Postal ID</th><th>Date</th></tr></thead><tbody id="logRows"><tr><td colspan="7">No activity yet.</td></tr></tbody></table></div>
         <div class="log-pagination"><span id="logPageInfo">Page 1</span><div><button id="logPrev" class="secondary" disabled>Previous</button> <button id="logNext" class="secondary" disabled>Next</button></div></div>
       </section>
       <section id="keysPage" class="page hidden">
