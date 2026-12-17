@@ -6,3 +6,5 @@
 .log-filters{display:grid;grid-template-columns:minmax(220px,2fr) minmax(160px,1fr);gap:14px;margin:14px 0;padding:14px}.log-filters label{display:grid;gap:7px;color:#465168;font-size:12px;font-weight:650}.log-filters input,.log-filters select{width:100%;padding:10px 12px;border:1px solid #dce2ec;border-radius:8px;background:#fff;color:#172033}.log-pagination{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 2px;color:#778195;font-size:12px}.log-pagination button:disabled{opacity:.45;cursor:not-allowed}@media(max-width:760px){.log-filters{grid-template-columns:1fr}}
 
 .stats{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}.status.delivered{background:#e6f7ee;color:#16794a}.status.delayed{background:#fff7e6;color:#946200}.status.held,.status.pending{background:#edf1f7;color:#536078}
+
+.text-link{background:transparent;border:0;padding:0;color:#1685b8;text-decoration:underline;font:inherit;cursor:pointer}.login-card form h2{margin:18px 0 8px;font-size:20px}.login-card form .error{min-height:20px}
