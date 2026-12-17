@@ -10,6 +10,18 @@ Sandeep Mail is an email delivery dashboard and API by **Sandeep Developments**.
 - Outgoing delivery: Brevo HTTPS API
 - Static dashboard: Cloudflare Workers Assets
 
+## Multi-user SaaS platform (not a single-user mail app)
+
+Sandeep Mail is designed for **multiple independent customers and workspaces**. It is not limited to one user or one business. Each customer can create their own account through the public registration form, verify their email address, sign in, and manage a separate workspace.
+
+- **Customer accounts:** Any eligible user can register with their own email and password. Registration creates that user's workspace; it does not create another administrator.
+- **Workspace isolation:** Customer API keys, sender-domain records, contacts, campaigns, email activity and usage are scoped to the authenticated workspace. One customer's workspace data is not intended to be visible to another customer.
+- **Shared sign-in page:** The root login page is the common entry point. The configured `ADMIN_EMAIL` and `ADMIN_PASSWORD` sign in to the administrator area; registered customer credentials sign in to their customer workspace. Admin and customer sessions/permissions are distinct.
+- **Administrator:** The administrator account is provisioned from deployment secrets. Public registration does not grant administrator access.
+- **Customer onboarding:** Registration, email verification, resend-verification and password-reset flows are available from the login page.
+
+The configured administrator is one privileged operator account, while the customer side supports multiple registered users and workspaces. This distinction does not mean the email service is restricted to one customer.
+
 ## Cloudflare deployment
 
 Docker is not required for the Cloudflare deployment. The old Express/SQLite/Docker files are retained temporarily as a migration reference; they are not used by `worker.js`.
@@ -67,7 +79,7 @@ Push to `main` or manually run **Deploy Sandeep Mail to Cloudflare Workers** fro
 
 The Cloudflare API token needs permission to edit Workers and manage Worker secrets for the selected account. The custom domain `mail.s-d.us.ci` must be in the same Cloudflare account and available for Worker custom-domain routing.
 
-### Customer workspace API (new)
+### Customer workspace API (multi-user)
 
 - `POST /api/v2/auth/register` — create a customer account and workspace; sends an email verification link.
 - `GET /api/v2/auth/verify-email?token=...` — verify the account email.
@@ -87,7 +99,7 @@ Customer registration, login, verification, resend and password recovery endpoin
 
 Public API sends and customer campaigns are queued and return HTTP 202. Customer contact lists and campaigns are isolated by workspace; the admin-only legacy contact/campaign tables remain separate. Campaign recipients must be subscribed with recorded consent, and every campaign message includes a signed unsubscribe link. Public API sends The Cron Trigger processes up to 10 jobs each minute and retries provider failures up to three attempts. Configure Brevo transactional events (`delivered`, `hardBounce`, `softBounce`, `blocked`, `spam`, `deferred`, `invalid`) as individual webhook events. Configure the webhook to send the custom header `x-sandeep-webhook-secret`; the Worker rejects unauthenticated webhook requests. Event matching uses the Brevo `message-id` field.
 
-Customer portal: `https://mail.s-d.us.ci/portal.html`.
+Customer portal: `https://mail.s-d.us.ci/` (shared login/register page). The legacy `/portal.html` path may remain available for older links.
 
 The free workspace currently has a conservative 100 accepted-send requests/day limit; higher-tier workspaces currently have a 1,000/day cap configured in the Worker. There is not yet a self-service payment/subscription checkout, so plan upgrades are not sold or activated automatically. Customer API keys can send only from a sender domain verified in that workspace. Ownership verification is separate from Brevo's own sender/domain authentication: customers must also verify/configure their domain with Brevo (or the configured provider) and publish its SPF/DKIM/DMARC records before production sending. The existing admin dashboard and legacy admin API keys remain separate from customer workspaces.
 
