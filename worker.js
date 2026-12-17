@@ -384,7 +384,7 @@ export default {
           const found = await db.execute({ sql: "SELECT k.id,k.key_hash,k.workspace_id,w.plan FROM api_keys k LEFT JOIN workspaces w ON w.id=k.workspace_id WHERE k.prefix=? AND k.revoked_at IS NULL LIMIT 1", args: [prefix] });
           const row = found.rows[0];
           if (!row || !row.workspace_id || await sha256(raw) !== row.key_hash) return json({ error: "Invalid or revoked API key. Create a customer workspace API key in the developer portal." }, 401);
-          const senderDomain = fromDomain(body.from || "");
+          const senderDomain = fromDomain(body.from || env.SMTP_FROM_EMAIL || "info@s-d.us.ci");
           const verified = await db.execute({sql:"SELECT id FROM verified_domains WHERE workspace_id=? AND domain=? AND verified_at IS NOT NULL",args:[row.workspace_id,senderDomain]});
           if (!verified.rows.length) return json({error:"Verify the sender domain in your workspace before sending from it."},403);
           const daily = await db.execute({sql:"SELECT COUNT(*) n FROM mail_logs WHERE workspace_id=? AND status='sent' AND created_at>=datetime('now','start of day')",args:[row.workspace_id]});
