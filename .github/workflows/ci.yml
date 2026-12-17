@@ -21,5 +21,7 @@ jobs:
         run: node --check server.js
       - name: Check browser script syntax
         run: node --check public/app.js
+      - name: Run integration tests
+        run: npm test
       - name: Build Docker image
         run: docker build -t sandeep-mail:ci .
