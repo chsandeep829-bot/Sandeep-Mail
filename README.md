@@ -80,14 +80,16 @@ Customer registration, login, verification, resend and password recovery endpoin
 - `GET/POST /api/v2/keys` and `DELETE /api/v2/keys/:id` — workspace-scoped API keys.
 - `GET/POST /api/v2/domains` — add sender domains and obtain a TXT ownership record.
 - `POST /api/v2/domains/:id/verify` — verify the TXT record.
+- `GET/POST /api/v2/contacts` and `DELETE /api/v2/contacts/:id` — workspace-owned contacts; adding a contact requires explicit consent.
+- `GET/POST /api/v2/campaigns` — workspace-owned campaigns. Campaigns are queued through the same background delivery worker, include signed unsubscribe links, and are capped by the workspace daily quota.
 - `GET /api/v2/dashboard` and `GET /api/v2/logs` — workspace-only usage and email activity.
 - `POST /webhooks/brevo` — authenticated delivery/bounce event ingestion; configure the `x-sandeep-webhook-secret` header using the `BREVO_WEBHOOK_SECRET` secret.
 
-Public API sends are queued and return HTTP 202. The Cron Trigger processes up to 10 jobs each minute and retries provider failures up to three attempts. Configure Brevo transactional events (`delivered`, `hardBounce`, `softBounce`, `blocked`, `spam`, `deferred`, `invalid`) as individual webhook events. Configure the webhook to send the custom header `x-sandeep-webhook-secret`; the Worker rejects unauthenticated webhook requests. Event matching uses the Brevo `message-id` field.
+Public API sends and customer campaigns are queued and return HTTP 202. Customer contact lists and campaigns are isolated by workspace; the admin-only legacy contact/campaign tables remain separate. Campaign recipients must be subscribed with recorded consent, and every campaign message includes a signed unsubscribe link. Public API sends The Cron Trigger processes up to 10 jobs each minute and retries provider failures up to three attempts. Configure Brevo transactional events (`delivered`, `hardBounce`, `softBounce`, `blocked`, `spam`, `deferred`, `invalid`) as individual webhook events. Configure the webhook to send the custom header `x-sandeep-webhook-secret`; the Worker rejects unauthenticated webhook requests. Event matching uses the Brevo `message-id` field.
 
 Customer portal: `https://mail.s-d.us.ci/portal.html`.
 
-The free workspace currently has a conservative 100 accepted-send requests/day limit. Customer API keys can send only from a sender domain verified in that workspace. Ownership verification is separate from Brevo's own sender/domain authentication: customers must also verify/configure their domain with Brevo (or the configured provider) and publish its SPF/DKIM/DMARC records before production sending. The existing admin dashboard and legacy admin API keys remain separate from customer workspaces.
+The free workspace currently has a conservative 100 accepted-send requests/day limit; higher-tier workspaces currently have a 1,000/day cap configured in the Worker. There is not yet a self-service payment/subscription checkout, so plan upgrades are not sold or activated automatically. Customer API keys can send only from a sender domain verified in that workspace. Ownership verification is separate from Brevo's own sender/domain authentication: customers must also verify/configure their domain with Brevo (or the configured provider) and publish its SPF/DKIM/DMARC records before production sending. The existing admin dashboard and legacy admin API keys remain separate from customer workspaces.
 
 ### Current Worker endpoints
 
