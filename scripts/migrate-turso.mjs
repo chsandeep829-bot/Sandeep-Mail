@@ -92,7 +92,6 @@ try {
       console.log(`Added ${table}.${column}.`);
     }
   }
-  }
 } finally {
   await client.close();
 }
