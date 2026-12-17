@@ -1,97 +1,96 @@
 # Sandeep Mail
 
-Sandeep Mail is an open-source, self-hosted email dashboard by **Sandeep Developments**. This repository contains the first application foundation: a private admin dashboard, Postal HTTP API integration, SQLite activity logs, reusable HTML templates, and Docker deployment.
-
-## Project URLs
+Sandeep Mail is an email delivery dashboard and API by **Sandeep Developments**.
 
 - Dashboard: https://mail.s-d.us.ci
-- API host (planned reverse-proxy route): https://api.mail.s-d.us.ci
+- API: https://mail.s-d.us.ci/api
+- Runtime: Cloudflare Workers
+- Database: Turso (libSQL over HTTP)
+- Outgoing delivery: Brevo HTTPS API
+- Static dashboard: Cloudflare Workers Assets
 
-## Current features
+## Cloudflare deployment
 
-- Private admin sign-in configured through environment variables
-- Dashboard counters and recent activity
-- Send HTML and plain-text email through a Postal server API
-- Track Postal delivery, delay, held, failure and bounce events through a protected webhook endpoint
-- SQLite persistence for send attempts and templates
-- Create, delete and load reusable HTML templates with prompted `{{variable}}` substitution
-- Search and filter email activity with pagination; export up to 5,000 recent records as CSV
-- Create, list and revoke API keys; only SHA-256 hashes are stored
-- Server-side API endpoint at `POST /api/v1/emails` with `X-API-Key` authentication and rate limiting
-- Docker image and Compose configuration
-- Basic request rate limiting, security headers, input limits, and JWT session expiry
+Docker is not required for the Cloudflare deployment. The old Express/SQLite/Docker files are retained temporarily as a migration reference; they are not used by `worker.js`.
 
-## Quick start
+### Runtime architecture
 
-Requirements: Docker Engine and Docker Compose plugin.
+- Cloudflare Workers runs the API and serves the static dashboard.
+- Turso stores admin email activity, API key hashes and templates.
+- Brevo HTTPS API sends outgoing email.
+- The sender defaults to `Sandeep Mail <info@s-d.us.ci>`.
+- No Cloudflare D1 database is used.
+- R2 and Queues are not required by this initial deployment. Add them later only when attachment storage and asynchronous sending are implemented.
 
-```bash
-cp .env.example .env
-```
+### Required GitHub repository Actions secrets
 
-Edit `.env` and set:
-- `JWT_SECRET`: at least 32 characters of random secret material
-- `ADMIN_EMAIL` and `ADMIN_PASSWORD`: your private admin credentials
-- `POSTAL_BASE_URL`: your HTTPS Postal server URL
-- `POSTAL_API_KEY`: a Postal server API key
-- `POSTAL_WEBHOOK_SECRET`: a random secret of at least 32 characters for the legacy Postal webhook URL
-- `DEFAULT_FROM_EMAIL`: a sender address configured and verified in Postal
+The deployment workflow reads these secrets and transfers the runtime values to Cloudflare Worker secrets:
 
-Start:
+| Secret | Purpose |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | Deploy Worker and manage Worker secrets |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account |
+| `TURSO_DATABASE_URL` | Turso database URL |
+| `TURSO_AUTH_TOKEN` | Turso database auth token |
+| `BREVO_API_KEY` | Brevo transactional email API key |
+| `ADMIN_EMAIL` | Private dashboard administrator email |
+| `ADMIN_PASSWORD` | Private dashboard administrator password |
+| `JWT_SECRET` | At least 32 characters of random secret material |
 
-```bash
-docker compose up -d --build
-```
+The existing SMTP secrets may remain in GitHub, but the Worker uses the Brevo HTTPS API. `SMTP_PASS` is an SMTP credential and is **not** used as a Brevo API key.
 
-Open http://localhost:3000. Check health at http://localhost:3000/health.
+### Turso setup
 
-## API usage
+Create a Turso database, then add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to GitHub Actions repository secrets. The workflow applies the idempotent SQL schema in `migrations/0001_initial.sql` before deployment.
 
-Create an API key from the dashboard's **API keys** section. The full secret is shown only once. Store it in a backend environment variable or secret manager; never put it in browser JavaScript, mobile app bundles, public repositories, or client-side code.
-
-Example request:
+To apply the schema manually from a trusted local environment:
 
 ```bash
-curl -X POST https://mail.s-d.us.ci/api/v1/emails \
-  -H "Content-Type: application/json" \
-  -H "X-API-Key: sm_live_YOUR_SECRET" \
-  -d '{"to":"recipient@example.com","subject":"Hello","html":"<h1>Hello</h1>"}'
+npm install
+TURSO_DATABASE_URL='libsql://your-db.turso.io' TURSO_AUTH_TOKEN='your-token' npm run db:migrate
 ```
 
-The API currently supports one recipient per request and accepts `to`, `subject`, optional `from`, optional `fromName`, and either `html` or `text`. API keys can be revoked from the dashboard. A revoked key stops working immediately.
+Never commit tokens or put them in frontend code.
 
-## Postal integration
+### Brevo setup
 
-The application calls Postal's message endpoint at `/api/v1/send/message` and authenticates using the `X-Server-API-Key` header. The application records whether Postal accepted or rejected the request. **Accepted by Postal does not mean delivered to the recipient's inbox.** Use Postal's own delivery events and logs for final delivery/bounce status.
+Create a **Brevo API key** (not the SMTP password) and save it as `BREVO_API_KEY`. Verify `s-d.us.ci` and the sender address `info@s-d.us.ci` in Brevo. Publish the SPF, DKIM and DMARC DNS records that Brevo provides in Cloudflare DNS.
 
-## Postal delivery webhooks (legacy Postal server)
+A successful Brevo API response means the provider accepted the request; it does not prove delivery to the recipient's inbox. Delivery/bounce event webhooks are a separate follow-up integration.
 
-Set a long random value for `POSTAL_WEBHOOK_SECRET` in `.env` (for example, generate one with `openssl rand -hex 32`). Configure your Postal server's webhook destination as:
+### Deploy
 
-```
-https://mail.s-d.us.ci/webhooks/postal/YOUR_POSTAL_WEBHOOK_SECRET
-```
+Push to `main` or manually run **Deploy Sandeep Mail to Cloudflare Workers** from GitHub Actions. The workflow runs tests, applies the Turso schema, writes runtime secrets to the Worker and deploys with Wrangler.
 
-Subscribe that endpoint to the legacy Postal events `MessageSent`, `MessageDelayed`, `MessageDeliveryFailed`, `MessageHeld`, and `MessageBounced`. Postal's legacy delivery payload contains the message's RFC `message_id`, which Sandeep Mail matches to the ID returned by the send API. The dashboard then distinguishes accepted requests from actual delivery events.
+The Cloudflare API token needs permission to edit Workers and manage Worker secrets for the selected account. The custom domain `mail.s-d.us.ci` must be in the same Cloudflare account and available for Worker custom-domain routing.
 
-The legacy Postal webhook documentation does not describe signed webhook headers. Sandeep Mail therefore requires a high-entropy secret in the HTTPS endpoint path and compares it in constant time. Keep the URL private, do not paste it into public issues or chats, and configure your reverse proxy/access logs not to retain the secret-bearing path. This integration is for the legacy Postal webhook format; it is not the newer Standard Webhooks format.
+### Current Worker endpoints
 
-Existing databases are migrated automatically to add delivery fields. Webhook event hashes prevent identical retries from being applied twice, and event timestamps prevent older delivery updates from overwriting newer states.
+- `GET /health`
+- `POST /api/auth/login`
+- `GET /api/auth/me`
+- `GET/POST /api/keys`
+- `DELETE /api/keys/:id`
+- `GET /api/dashboard`
+- `POST /api/send` (admin session)
+- `POST /api/v1/emails` (X-API-Key)
+- `GET/POST /api/templates`
+- `DELETE /api/templates/:id`
+- `GET /api/logs`
+- `GET /api/logs/export`
 
-## Domain and deployment notes
+## Data migration warning
 
-Put the dashboard behind an HTTPS reverse proxy and point `mail.s-d.us.ci` to that proxy. The API currently lives under the same app origin at `/api/*`; `api.mail.s-d.us.ci` can be routed to the same service later if desired. Do not expose the container directly to the public internet without HTTPS.
+The previous Express application stored data in a local SQLite file (usually `data/sandeep-mail.db` or a Docker volume). Creating a Turso database does **not** automatically copy that SQLite data. Keep a backup of the old database. Import existing mail logs, templates and API key records before retiring the old host. Existing API key hashes can be retained; do not export plaintext secrets.
 
-Public email delivery requires a real mail host that permits outbound SMTP, a stable public IP, correct PTR/reverse DNS, SPF, DKIM and DMARC, plus careful reputation and abuse management. A free web-app host or Cloudflare Worker is not a substitute for an SMTP-capable mail server. Postal itself is separate infrastructure and is not bundled in this Compose file.
+## Legacy deployment
 
-## Important limitations in this first version
+`server.js`, `Dockerfile` and `docker-compose.yml` are retained temporarily for reference and rollback. They are not part of the Cloudflare Worker deployment. Do not run the legacy Express server and Worker against the same database without a deliberate migration plan.
 
-- Single administrator account; no public signup or multi-tenant user management yet.
-- No inbound mailbox hosting or IMAP/POP3.
-- The activity status means Postal accepted/rejected the API request, not confirmed recipient delivery.
-- Template content is inserted into the compose form; review the recipient, subject and HTML before sending. Placeholder values are HTML-escaped. No template is sent automatically.
-- Configure backups for the persistent Docker volume.
+## Security notes
 
-## License
-
-The application code in this repository is provided under the MIT License. Postal is a separate project with its own license and deployment requirements.
+- Keep all credentials in GitHub Actions secrets / Cloudflare Worker secrets.
+- Do not expose API keys in browser code.
+- Use a unique, high-entropy `JWT_SECRET` and a strong admin password.
+- Use only verified sender domains and consent-based mailing lists.
+- Do not send bulk mail to purchased or scraped lists.
