@@ -54,6 +54,12 @@ $("forgotBtn").onclick=async()=>{
  try{const r=await api("/api/v2/auth/forgot-password",{method:"POST",body:JSON.stringify({email})});$("loginMessage").textContent=r.message;}
  catch(err){$("loginMessage").textContent=err.message;}
 };
+$("resendVerifyBtn").onclick=async()=>{
+ const email=$("loginForm").elements.namedItem("email").value.trim();
+ if(!email){$("loginMessage").textContent="Enter your account email first.";return;}
+ try{const r=await api("/api/v2/auth/resend-verification",{method:"POST",body:JSON.stringify({email})});$("loginMessage").textContent=r.message;}
+ catch(err){$("loginMessage").textContent=err.message;}
+};
 $("resetForm").onsubmit=async e=>{
  e.preventDefault();const password=new FormData(e.currentTarget).get("password");
  const resetToken=new URLSearchParams(location.search).get("reset")||"";
