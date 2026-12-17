@@ -102,6 +102,34 @@ async function sendBrevo(env, { to, from, fromName, subject, html, text }) {
   }
   return clean(result.messageId || "", 200);
 }
+async function processEmailJobs(env) {
+  const db = dbFor(env);
+  try {
+    const ready = await db.execute("SELECT * FROM email_jobs WHERE status IN ('queued','retry') AND next_attempt_at<=CURRENT_TIMESTAMP ORDER BY id ASC LIMIT 10");
+    for (const job of ready.rows) {
+      const claimed = await db.execute({sql:"UPDATE email_jobs SET status='processing',attempts=attempts+1,locked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('queued','retry')",args:[job.id]});
+      if (!claimed.rowsAffected) continue;
+      const attempt = Number(job.attempts || 0) + 1;
+      try {
+        const messageId = await sendBrevo(env,{to:job.recipient,from:job.sender,fromName:job.from_name,subject:job.subject,html:job.html||"",text:job.text||""});
+        await db.execute({sql:"UPDATE email_jobs SET status='sent',provider_message_id=?,locked_at=NULL,updated_at=CURRENT_TIMESTAMP,last_error=NULL WHERE id=?",args:[messageId||null,job.id]});
+        await db.execute({sql:"UPDATE mail_logs SET status='sent',postal_message_id=?,delivery_status='pending',error=NULL WHERE id=?",args:[messageId||null,job.mail_log_id]});
+      } catch (error) {
+        const message = clean(error?.message || "Provider send failed.",500);
+        if (attempt < 3) {
+          const delay = attempt * 2;
+          await db.execute({sql:"UPDATE email_jobs SET status='retry',next_attempt_at=datetime('now',?),last_error=?,locked_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",args:["+"+delay+" minutes",message,job.id]});
+          await db.execute({sql:"UPDATE mail_logs SET status='queued',error=? WHERE id=?",args:[message,job.mail_log_id]});
+        } else {
+          await db.execute({sql:"UPDATE email_jobs SET status='failed',last_error=?,locked_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",args:[message,job.id]});
+          await db.execute({sql:"UPDATE mail_logs SET status='failed',delivery_status='failed',error=? WHERE id=?",args:[message,job.mail_log_id]});
+        }
+      }
+    }
+  } finally {
+    try { db.close(); } catch {}
+  }
+}
 function csvCell(value) { return '"' + String(value ?? "").replace(/"/g, '""') + '"'; }
 
 export default {
@@ -201,6 +229,26 @@ export default {
       } else if (!isPublicSend && !isPublicV2Auth) {
         user = await requireAdmin(request, env);
         if (!user && !(path.startsWith("/webhooks/") && method === "POST")) return json({ error: "Authentication required." }, 401);
+      }
+
+      if (path === "/webhooks/brevo" && method === "POST") {
+        const expected = env.BREVO_WEBHOOK_SECRET || "";
+        const supplied = request.headers.get("x-sandeep-webhook-secret") || "";
+        if (!expected || supplied !== expected) return json({error:"Webhook authentication failed."},401);
+        const event = await request.json().catch(()=>null);
+        if (!event || typeof event !== "object") return json({error:"Invalid webhook payload."},400);
+        const eventType = clean(event.event || event.type,80).toLowerCase();
+        const messageId = clean(event["message-id"] || event.messageId || event.message_id,250);
+        const eventHash = await sha256(JSON.stringify(event));
+        try { await db.execute({sql:"INSERT INTO provider_events(event_hash,provider_message_id,event_type,payload_json) VALUES(?,?,?,?)",args:[eventHash,messageId||null,eventType,JSON.stringify(event).slice(0,20000)]}); }
+        catch { return json({ok:true,duplicate:true}); }
+        const statuses = {delivered:"delivered",hard_bounce:"bounced",soft_bounce:"delayed",blocked:"held",spam:"bounced",deferred:"delayed",invalid:"failed"};
+        const deliveryStatus = statuses[eventType];
+        if (messageId && deliveryStatus) {
+          const details = clean(event.reason || event.description || eventType,500);
+          await db.execute({sql:"UPDATE mail_logs SET delivery_status=?,delivery_details=?,delivery_updated_at=CURRENT_TIMESTAMP,delivered_at=CASE WHEN ?='delivered' THEN CURRENT_TIMESTAMP ELSE delivered_at END WHERE postal_message_id=?",args:[deliveryStatus,details,deliveryStatus,messageId]});
+        }
+        return json({ok:true,matched:Boolean(messageId && deliveryStatus)});
       }
 
       if (path === "/api/auth/me" && method === "GET") return json({ user: { email: user.email } });
@@ -377,6 +425,7 @@ export default {
       if ((path === "/api/send" && method === "POST") || isPublicSend) {
         const body = await request.json().catch(() => ({}));
         let publicWorkspaceId = null;
+        let publicApiKeyId = null;
         if (isPublicSend) {
           const raw = request.headers.get("x-api-key") || "";
           if (!raw.startsWith("sm_live_")) return json({ error: "A valid X-API-Key header is required." }, 401);
@@ -387,8 +436,9 @@ export default {
           const senderDomain = fromDomain(body.from || env.SMTP_FROM_EMAIL || "info@s-d.us.ci");
           const verified = await db.execute({sql:"SELECT id FROM verified_domains WHERE workspace_id=? AND domain=? AND verified_at IS NOT NULL",args:[row.workspace_id,senderDomain]});
           if (!verified.rows.length) return json({error:"Verify the sender domain in your workspace before sending from it."},403);
-          const daily = await db.execute({sql:"SELECT COUNT(*) n FROM mail_logs WHERE workspace_id=? AND status='sent' AND created_at>=datetime('now','start of day')",args:[row.workspace_id]});
+          const daily = await db.execute({sql:"SELECT COUNT(*) n FROM mail_logs WHERE workspace_id=? AND status IN ('sent','queued') AND created_at>=datetime('now','start of day')",args:[row.workspace_id]});
           publicWorkspaceId = Number(row.workspace_id);
+          publicApiKeyId = Number(row.id);
           const dailyLimit = row.plan === "free" ? 100 : 1000;
           if (Number(daily.rows[0]?.n||0) >= dailyLimit) return json({error:"Daily sending limit reached for this plan."},429);
           await db.execute({ sql: "UPDATE api_keys SET last_used_at=CURRENT_TIMESTAMP WHERE id=?", args: [row.id] });
@@ -399,6 +449,12 @@ export default {
         const from = clean(body.from || env.SMTP_FROM_EMAIL || "info@s-d.us.ci",254);
         const fromName = clean(body.fromName || env.SMTP_FROM_NAME || "Sandeep Mail",100);
         if (!validEmail(to) || !validEmail(from) || !subject || (!html && !text)) return json({ error: "Provide valid recipient/from addresses, a subject, and an HTML or text body." },400);
+        if (isPublicSend) {
+          const log = await db.execute({sql:"INSERT INTO mail_logs(recipient,sender,subject,status,delivery_status,workspace_id) VALUES(?,?,?,'queued','pending',?)",args:[to,from,subject,publicWorkspaceId]});
+          const mailLogId = Number(log.lastInsertRowid);
+          const job = await db.execute({sql:"INSERT INTO email_jobs(workspace_id,api_key_id,mail_log_id,recipient,sender,from_name,subject,html,text) VALUES(?,?,?,?,?,?,?,?,?)",args:[publicWorkspaceId,publicApiKeyId,mailLogId,to,from,fromName,subject,html,text]});
+          return json({ok:true,status:"queued",message:"Email accepted and queued for delivery.",jobId:Number(job.lastInsertRowid)},202);
+        }
         try {
           const messageId = await sendBrevo(env,{to,from,fromName,subject,html,text});
           await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,postal_message_id,delivery_status,workspace_id) VALUES (?,?,?,'sent',?,'pending',?)", args: [to,from,subject,messageId || null,publicWorkspaceId] });
@@ -456,5 +512,8 @@ export default {
     } finally {
       try { db?.close(); } catch {}
     }
+  },
+  async scheduled(_controller, env, ctx) {
+    ctx.waitUntil(processEmailJobs(env));
   }
 };
