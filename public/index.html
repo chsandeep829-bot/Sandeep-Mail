@@ -31,6 +31,7 @@
         <button class="nav-link" data-page="compose">Compose email</button>
         <button class="nav-link" data-page="templates">Templates</button>
         <button class="nav-link" data-page="logs">Email activity</button>
+        <button class="nav-link" data-page="keys">API keys</button>
       </nav>
       <div class="side-bottom"><span class="status-dot"></span> Self-hosted workspace<button id="logoutBtn" class="logout">Sign out</button></div>
     </aside>
@@ -71,6 +72,25 @@
       <section id="logsPage" class="page hidden">
         <div class="section-head"><div><h3>Email activity</h3><p>Recent send attempts and Postal responses.</p></div><a class="secondary link-button" href="/api/logs/export" id="exportLink">Export CSV</a></div>
         <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Sender</th><th>Subject</th><th>Status</th><th>Postal ID / Error</th><th>Date</th></tr></thead><tbody id="logRows"><tr><td colspan="6">No activity yet.</td></tr></tbody></table></div>
+      </section>
+      <section id="keysPage" class="page hidden">
+        <div class="section-head"><div><h3>API keys</h3><p>Create keys for apps and websites to send through Sandeep Mail.</p></div><button id="createKeyBtn" class="primary">Create API key</button></div>
+        <div id="newKeyPanel" class="panel hidden">
+          <h3>Copy your new API key</h3>
+          <p class="muted">This secret is shown only once. Store it securely; it cannot be recovered later.</p>
+          <code id="newKeyValue" class="key-value"></code>
+          <button id="copyKeyBtn" class="secondary">Copy API key</button>
+        </div>
+        <div id="apiKeyList" class="key-list"></div>
+        <div class="panel api-docs">
+          <h3>Send email using the API</h3>
+          <p>Use the key in the <code>X-API-Key</code> header. Keep it on your server; never expose it in browser-side JavaScript or public repositories.</p>
+          <pre><code>curl -X POST https://mail.s-d.us.ci/api/v1/emails \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: sm_live_YOUR_SECRET" \
+  -d '{"to":"recipient@example.com","subject":"Hello","html":"&lt;h1&gt;Hello&lt;/h1&gt;"}'</code></pre>
+          <p class="muted">A successful response means Postal accepted the request, not confirmed inbox delivery.</p>
+        </div>
       </section>
       <footer>© <span id="year"></span> Sandeep Developments · Sandeep Mail</footer>
     </main>
