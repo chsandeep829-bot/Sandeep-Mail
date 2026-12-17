@@ -59,6 +59,7 @@ const mailLogColumns = db.prepare('PRAGMA table_info(mail_logs)').all().map(colu
 if (!mailLogColumns.includes('delivery_status')) db.exec("ALTER TABLE mail_logs ADD COLUMN delivery_status TEXT NOT NULL DEFAULT 'pending'");
 if (!mailLogColumns.includes('delivery_details')) db.exec('ALTER TABLE mail_logs ADD COLUMN delivery_details TEXT');
 if (!mailLogColumns.includes('delivered_at')) db.exec('ALTER TABLE mail_logs ADD COLUMN delivered_at TEXT');
+if (!mailLogColumns.includes('delivery_updated_at')) db.exec('ALTER TABLE mail_logs ADD COLUMN delivery_updated_at TEXT');
 db.exec(`
   CREATE TABLE IF NOT EXISTS postal_webhook_events (
     event_hash TEXT PRIMARY KEY,
@@ -291,11 +292,11 @@ app.post('/webhooks/postal/:secret', (req, res) => {
   if (!inserted.changes) return res.status(200).json({ ok: true, duplicate: true });
 
   const details = cleanText(body.details || body.output || (bounced ? body.bounce?.subject : ''), 1000);
-  const deliveredAt = deliveryStatus === 'delivered'
-    ? new Date(Number(body.timestamp) ? Number(body.timestamp) * 1000 : Date.now()).toISOString()
-    : null;
-  const update = db.prepare('UPDATE mail_logs SET delivery_status = ?, delivery_details = ?, delivered_at = COALESCE(?, delivered_at) WHERE postal_message_id = ?')
-    .run(deliveryStatus, details || null, deliveredAt, messageId);
+  const eventSeconds = Number(body.timestamp || (bounced ? body.bounce?.timestamp : 0) || 0);
+  const eventAt = new Date(eventSeconds > 0 ? eventSeconds * 1000 : Date.now()).toISOString();
+  const deliveredAt = deliveryStatus === 'delivered' ? eventAt : null;
+  const update = db.prepare("UPDATE mail_logs SET delivery_status = ?, delivery_details = ?, delivery_updated_at = ?, delivered_at = CASE WHEN ? = 'delivered' THEN COALESCE(?, delivered_at) ELSE delivered_at END WHERE postal_message_id = ? AND (delivery_updated_at IS NULL OR delivery_updated_at <= ?)")
+    .run(deliveryStatus, details || null, eventAt, deliveryStatus, deliveredAt, messageId, eventAt);
   res.status(200).json({ ok: true, matched: update.changes });
 });
 
@@ -304,10 +305,12 @@ app.get('/api/logs', auth, (req, res) => {
   const requestedLimit = Number.parseInt(req.query.limit, 10) || 20;
   const limit = Math.min(100, Math.max(1, requestedLimit));
   const status = ['sent', 'failed'].includes(req.query.status) ? req.query.status : '';
+  const deliveryStatus = ['pending', 'delivered', 'delayed', 'bounced', 'failed', 'held'].includes(req.query.deliveryStatus) ? req.query.deliveryStatus : '';
   const query = cleanText(req.query.q, 120);
   const clauses = [];
   const params = [];
   if (status) { clauses.push('status = ?'); params.push(status); }
+  if (deliveryStatus) { clauses.push('delivery_status = ?'); params.push(deliveryStatus); }
   if (query) {
     clauses.push("(recipient LIKE ? OR sender LIKE ? OR subject LIKE ? OR postal_message_id LIKE ? OR error LIKE ?)");
     const term = '%' + query + '%';
