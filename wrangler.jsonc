@@ -3,11 +3,21 @@
   "name": "sandeep-mail",
   "main": "worker.js",
   "compatibility_date": "2026-12-17",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application"
   },
-  "observability": { "enabled": true }
+  "observability": {
+    "enabled": true
+  },
+  "routes": [
+    {
+      "pattern": "mail.s-d.us.ci",
+      "custom_domain": true
+    }
+  ]
 }
