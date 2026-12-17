@@ -78,11 +78,20 @@ function splitSqlStatements(source) {
 
 const client = createClient({ url, authToken });
 try {
-  for (const file of ["0001_initial.sql", "0002_seed_email_templates.sql", "0003_contacts.sql", "0004_campaigns.sql"]) {
+  for (const file of ["0001_initial.sql", "0002_seed_email_templates.sql", "0003_contacts.sql", "0004_campaigns.sql", "0005_multi_tenant_accounts.sql"]) {
     const migration = await readFile(new URL("../migrations/" + file, import.meta.url), "utf8");
     const statements = splitSqlStatements(migration);
     for (const sql of statements) await client.execute(sql);
     console.log(`Applied ${statements.length} statements from ${file}.`);
+  }
+  // libSQL/SQLite does not support ADD COLUMN IF NOT EXISTS; inspect before altering.
+  for (const [table, column] of [["api_keys", "workspace_id"], ["mail_logs", "workspace_id"]]) {
+    const info = await client.execute("PRAGMA table_info(" + table + ")");
+    if (!info.rows.some(row => row.name === column)) {
+      await client.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " INTEGER");
+      console.log(`Added ${table}.${column}.`);
+    }
+  }
   }
 } finally {
   await client.close();
