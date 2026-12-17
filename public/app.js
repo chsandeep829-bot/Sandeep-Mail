@@ -35,9 +35,10 @@ function navigate(page) {
   document.querySelectorAll('.page').forEach(el => el.classList.add('hidden'));
   $(page + 'Page').classList.remove('hidden');
   document.querySelectorAll('.nav-link').forEach(el => el.classList.toggle('active', el.dataset.page === page));
-  $('pageTitle').textContent = ({overview:'Overview',compose:'Compose email',templates:'Templates',logs:'Email activity'})[page];
+  $('pageTitle').textContent = ({overview:'Overview',compose:'Compose email',templates:'Templates',logs:'Email activity',keys:'API keys'})[page];
   if (page === 'logs') loadLogs();
   if (page === 'templates') loadTemplates();
+  if (page === 'keys') loadKeys();
 }
 async function loadDashboard() {
   const data = await api('/api/dashboard');
@@ -53,6 +54,10 @@ async function loadLogs() {
   const rows = data.recent.map(row => '<tr><td>' + escapeHtml(row.recipient) + '</td><td>' + escapeHtml(row.sender) + '</td><td>' + escapeHtml(row.subject) + '</td><td>' + statusBadge(row.status) + '</td><td>' + escapeHtml(row.postal_message_id || row.error || '—') + '</td><td>' + escapeHtml(dateLabel(row.created_at)) + '</td></tr>').join('');
   $('logRows').innerHTML = rows || '<tr><td colspan="6">No activity yet.</td></tr>';
 }
+async function loadKeys() {
+  const data = await api('/api/keys');
+  $('apiKeyList').innerHTML = data.keys.map(key => '<article class="key-card"><div><b>' + escapeHtml(key.name) + '</b><p>' + escapeHtml(key.prefix) + '••••••••</p><small>Created ' + escapeHtml(dateLabel(key.created_at)) + ' · Last used ' + escapeHtml(dateLabel(key.last_used_at)) + '</small></div><button class="revoke-key" data-revoke-key="' + key.id + '">Revoke</button></article>').join('') || '<p class="muted">No active API keys. Create one to connect an app or website.</p>';
+}
 async function loadTemplates() {
   const data = await api('/api/templates');
   $('templateList').innerHTML = data.templates.map(t => '<article class="template-card"><h4>' + escapeHtml(t.name) + '</h4><p>' + escapeHtml(t.subject) + '</p><button data-delete-template="' + t.id + '">Delete template</button></article>').join('') || '<p class="muted">No templates saved yet.</p>';
@@ -67,6 +72,27 @@ $('loginForm').addEventListener('submit', async event => {
   } catch (error) { $('loginError').textContent = error.message; }
 });
 $('logoutBtn').addEventListener('click', logout);
+$('createKeyBtn').addEventListener('click', async () => {
+  const name = prompt('Give this API key a name, such as Website Production:');
+  if (!name || !name.trim()) return;
+  try {
+    const result = await api('/api/keys', {method:'POST', body:JSON.stringify({name:name.trim()})});
+    $('newKeyValue').textContent = result.apiKey;
+    $('newKeyPanel').classList.remove('hidden');
+    await loadKeys();
+    notify('API key created. Copy it now; it will not be shown again.');
+  } catch(error) { notify(error.message); }
+});
+$('copyKeyBtn').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('newKeyValue').textContent); notify('API key copied.'); }
+  catch { notify('Clipboard unavailable. Select and copy the key manually.'); }
+});
+$('apiKeyList').addEventListener('click', async event => {
+  const id = event.target.dataset.revokeKey;
+  if (!id || !confirm('Revoke this API key? Any application using it will stop sending email.')) return;
+  try { await api('/api/keys/' + id, {method:'DELETE'}); await loadKeys(); notify('API key revoked.'); }
+  catch(error) { notify(error.message); }
+});
 document.querySelectorAll('.nav-link').forEach(button => button.addEventListener('click', () => navigate(button.dataset.page)));
 document.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.go)));
 $('sendForm').addEventListener('submit', async event => {
