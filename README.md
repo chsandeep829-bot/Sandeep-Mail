@@ -16,7 +16,7 @@ Docker is not required for the Cloudflare deployment. The old Express/SQLite/Doc
 ### Runtime architecture
 
 - Cloudflare Workers runs the API and serves the static dashboard.
-- Turso stores admin email activity, API key hashes and templates.
+- Turso stores admin email activity, API key hashes, templates and consent-based audience contacts.
 - Brevo HTTPS API sends outgoing email.
 - The sender defaults to `Sandeep Mail <info@s-d.us.ci>`.
 - No Cloudflare D1 database is used.
@@ -41,7 +41,7 @@ The existing SMTP secrets may remain in GitHub, but the Worker uses the Brevo HT
 
 ### Turso setup
 
-Create a Turso database, then add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to GitHub Actions repository secrets. The workflow applies the idempotent SQL schema in `migrations/0001_initial.sql` before deployment.
+Create a Turso database, then add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to GitHub Actions repository secrets. The workflow applies the idempotent SQL migrations for the base schema, reusable templates and audience contacts before deployment.
 
 To apply the schema manually from a trusted local environment:
 
@@ -75,6 +75,8 @@ The Cloudflare API token needs permission to edit Workers and manage Worker secr
 - `POST /api/send` (admin session)
 - `POST /api/email/test` (admin session; requires explicit `confirm: true`)
 - `POST /api/v1/emails` (X-API-Key)
+- `GET/POST /api/contacts` (admin audience management; adding requires explicit consent)
+- `DELETE /api/contacts/:id` (unsubscribe a contact)
 - `GET/POST /api/templates`
 - `DELETE /api/templates/:id`
 - `GET /api/logs`
