@@ -17,6 +17,7 @@ Docker is not required for the Cloudflare deployment. The old Express/SQLite/Doc
 ### Runtime architecture
 
 - Cloudflare Workers runs the API and serves the static dashboard.
+- A one-minute Cron Trigger drains a durable Turso-backed email job queue, retries transient provider failures up to three attempts, and recovers stale jobs.
 - Turso stores admin email activity, API key hashes, templates and consent-based audience contacts.
 - Brevo HTTPS API sends outgoing email.
 - The sender defaults to `Sandeep Mail <info@s-d.us.ci>`.
@@ -34,6 +35,7 @@ The deployment workflow reads these secrets and transfers the runtime values to 
 | `TURSO_DATABASE_URL` | Turso database URL |
 | `TURSO_AUTH_TOKEN` | Turso database auth token |
 | `BREVO_API_KEY` | Brevo transactional email API key |
+| `BREVO_WEBHOOK_SECRET` | Optional shared secret for authenticated Brevo delivery webhooks |
 | `ADMIN_EMAIL` | Private dashboard administrator email |
 | `ADMIN_PASSWORD` | Private dashboard administrator password |
 | `JWT_SECRET` | At least 32 characters of random secret material |
@@ -70,11 +72,15 @@ The Cloudflare API token needs permission to edit Workers and manage Worker secr
 - `POST /api/v2/auth/register` — create a customer account and workspace; sends an email verification link.
 - `GET /api/v2/auth/verify-email?token=...` — verify the account email.
 - `POST /api/v2/auth/login` — sign in after email verification.
+- `POST /api/v2/auth/forgot-password` and `POST /api/v2/auth/reset-password` — one-time password recovery links.
 - `GET /api/v2/me` — current customer and workspace.
 - `GET/POST /api/v2/keys` and `DELETE /api/v2/keys/:id` — workspace-scoped API keys.
 - `GET/POST /api/v2/domains` — add sender domains and obtain a TXT ownership record.
 - `POST /api/v2/domains/:id/verify` — verify the TXT record.
 - `GET /api/v2/dashboard` and `GET /api/v2/logs` — workspace-only usage and email activity.
+- `POST /webhooks/brevo` — authenticated delivery/bounce event ingestion; configure the `x-sandeep-webhook-secret` header using the `BREVO_WEBHOOK_SECRET` secret.
+
+Public API sends are queued and return HTTP 202. The Cron Trigger processes up to 10 jobs each minute and retries provider failures up to three attempts. Configure Brevo transactional events (`delivered`, `hardBounce`, `softBounce`, `blocked`, `spam`, `deferred`, `invalid`) as individual webhook events. Configure the webhook to send the custom header `x-sandeep-webhook-secret`; the Worker rejects unauthenticated webhook requests. Event matching uses the Brevo `message-id` field.
 
 Customer portal: `https://mail.s-d.us.ci/portal.html`.
 
