@@ -265,6 +265,10 @@ app.post('/webhooks/postal/:secret', (req, res) => {
   const eventType = bounced ? 'MessageBounced' : cleanText(body.status, 80);
   const statusMap = {
     Sent: 'delivered',
+    SoftFail: 'delayed',
+    HardFail: 'failed',
+    Bounced: 'bounced',
+    Held: 'held',
     MessageSent: 'delivered',
     Delayed: 'delayed',
     MessageDelayed: 'delayed',
