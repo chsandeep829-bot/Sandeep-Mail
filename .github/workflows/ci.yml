@@ -16,12 +16,12 @@ jobs:
         with:
           node-version: 22
       - name: Install dependencies
-        run: npm install
-      - name: Check server syntax
-        run: node --check server.js
+        run: npm ci
+      - name: Check Worker syntax
+        run: node --check worker.js
       - name: Check browser script syntax
         run: node --check public/app.js
-      - name: Run integration tests
+      - name: Run tests
         run: npm test
-      - name: Build Docker image
-        run: docker build -t sandeep-mail:ci .
+      - name: Validate Cloudflare Worker bundle
+        run: npx wrangler deploy --dry-run --config wrangler.jsonc
