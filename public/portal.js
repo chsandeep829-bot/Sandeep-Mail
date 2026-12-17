@@ -48,6 +48,18 @@ $("loginForm").onsubmit=async e=>{
  try{const r=await api("/api/v2/auth/login",{method:"POST",body:JSON.stringify(data)});token=r.token;sessionStorage.setItem("sm_customer_token",token);showApp();await refresh();}
  catch(err){$("loginMessage").textContent=err.message;}
 };
+$("forgotBtn").onclick=async()=>{
+ const email=$("loginForm").elements.namedItem("email").value.trim();
+ if(!email){$("loginMessage").textContent="Enter your account email first.";return;}
+ try{const r=await api("/api/v2/auth/forgot-password",{method:"POST",body:JSON.stringify({email})});$("loginMessage").textContent=r.message;}
+ catch(err){$("loginMessage").textContent=err.message;}
+};
+$("resetForm").onsubmit=async e=>{
+ e.preventDefault();const password=new FormData(e.currentTarget).get("password");
+ const resetToken=new URLSearchParams(location.search).get("reset")||"";
+ try{const r=await api("/api/v2/auth/reset-password",{method:"POST",body:JSON.stringify({token:resetToken,password})});$("resetMessage").textContent=r.message;history.replaceState(null,"",location.pathname);$("resetForm").classList.add("hidden");authMode("login");}
+ catch(err){$("resetMessage").textContent=err.message;}
+};
 $("logout").onclick=()=>{token="";sessionStorage.removeItem("sm_customer_token");showAuth();};
 $("keyForm").onsubmit=async e=>{
  e.preventDefault();const data=Object.fromEntries(new FormData(e.currentTarget).entries());
@@ -68,4 +80,4 @@ document.addEventListener("click",async e=>{
   if(verify){const r=await api("/api/v2/domains/"+verify+"/verify",{method:"POST",body:JSON.stringify({})});$("domainMessage").textContent=r.verified?"Domain ownership verified.":"DNS record not found yet.";await refresh();}
  }catch(err){$("domainMessage").textContent=err.message;}
 });
-(async()=>{if(!token){showAuth();return;}try{showApp();await refresh();}catch{token="";sessionStorage.removeItem("sm_customer_token");showAuth();}})();
+(async()=>{const resetToken=new URLSearchParams(location.search).get("reset");if(resetToken){showAuth();$("registerForm").classList.add("hidden");$("loginForm").classList.add("hidden");$("resetForm").classList.remove("hidden");$("authTitle").textContent="Choose a new password";return;}if(!token){showAuth();return;}try{showApp();await refresh();}catch{token="";sessionStorage.removeItem("sm_customer_token");showAuth();}})();
