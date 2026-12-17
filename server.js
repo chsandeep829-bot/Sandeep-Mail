@@ -90,7 +90,7 @@ function apiKeyAuth(req, res, next) {
     return res.status(401).json({ error: 'A valid X-API-Key header is required.' });
   }
   const digest = crypto.createHash('sha256').update(raw).digest('hex');
-  const row = db.prepare('SELECT id, key_hash FROM api_keys WHERE prefix = ? AND revoked_at IS NULL').get(raw.slice(0, 16));
+  const row = db.prepare('SELECT id, key_hash FROM api_keys WHERE prefix = ? AND revoked_at IS NULL').get(raw.slice(0, 24));
   if (!row) return res.status(401).json({ error: 'Invalid or revoked API key.' });
   const expected = Buffer.from(row.key_hash, 'hex');
   const actual = Buffer.from(digest, 'hex');
@@ -127,7 +127,7 @@ app.post('/api/keys', auth, (req, res) => {
   const name = cleanText(req.body.name, 80);
   if (!name) return res.status(400).json({ error: 'Enter a name for this API key.' });
   const secret = 'sm_live_' + crypto.randomBytes(32).toString('hex');
-  const prefix = secret.slice(0, 16);
+  const prefix = secret.slice(0, 24);
   const digest = crypto.createHash('sha256').update(secret).digest('hex');
   const result = db.prepare('INSERT INTO api_keys (name, prefix, key_hash) VALUES (?, ?, ?)').run(name, prefix, digest);
   res.status(201).json({ id: result.lastInsertRowid, name, prefix, apiKey: secret, warning: 'Copy this key now. It cannot be shown again.' });
