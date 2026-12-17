@@ -1,4 +1,5 @@
 import { createClient } from "@libsql/client/web";
+import { renderEmailContent } from "./lib/email-template.js";
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers }
@@ -586,9 +587,11 @@ export default {
           const raw = request.headers.get("x-api-key") || "";
           if (!raw.startsWith("sm_live_")) return json({ error: "A valid X-API-Key header is required." }, 401);
           const prefix = raw.slice(0,24);
-          const found = await db.execute({ sql: "SELECT k.id,k.key_hash,k.workspace_id,w.plan FROM api_keys k LEFT JOIN workspaces w ON w.id=k.workspace_id WHERE k.prefix=? AND k.revoked_at IS NULL LIMIT 1", args: [prefix] });
+          const found = await db.execute({ sql: "SELECT k.id,k.key_hash,k.workspace_id,w.plan,w.status workspace_status FROM api_keys k LEFT JOIN workspaces w ON w.id=k.workspace_id WHERE k.prefix=? AND k.revoked_at IS NULL LIMIT 1", args: [prefix] });
           const row = found.rows[0];
           if (!row || !row.workspace_id || await sha256(raw) !== row.key_hash) return json({ error: "Invalid or revoked API key. Create a customer workspace API key in the developer portal." }, 401);
+          if (row.workspace_status !== "active") return json({ error: "This workspace is not active." }, 403);
+          if (!await consumeRateLimit(db, "api-send:" + row.id, 60, 60)) return json({ error: "API rate limit reached. Try again in one minute." }, 429);
           const requestedFrom = clean(body.from,254);
           if (!validEmail(requestedFrom)) return json({error:"A valid from email address on your verified domain is required."},400);
           const senderDomain = fromDomain(requestedFrom);
@@ -601,9 +604,21 @@ export default {
           if (Number(daily.rows[0]?.n||0) >= dailyLimit) return json({error:"Daily sending limit reached for this plan."},429);
           await db.execute({ sql: "UPDATE api_keys SET last_used_at=CURRENT_TIMESTAMP WHERE id=?", args: [row.id] });
         }
-        const to = clean(body.to,254), subject = clean(body.subject,200);
-        const html = typeof body.html === "string" ? body.html.slice(0,200000) : "";
-        const text = typeof body.text === "string" ? body.text.slice(0,100000) : "";
+        const to = clean(body.to,254);
+        const template = body.template && typeof body.template === "object" && !Array.isArray(body.template) ? body.template : null;
+        let subject = clean((template && template.subject) || body.subject,200);
+        let html = typeof (template && template.html) === "string" ? template.html.slice(0,200000) : (typeof body.html === "string" ? body.html.slice(0,200000) : "");
+        let text = typeof (template && template.text) === "string" ? template.text.slice(0,100000) : (typeof body.text === "string" ? body.text.slice(0,100000) : "");
+        if (body.variables !== undefined) {
+          try {
+            const rendered = renderEmailContent({ subject, html, text, variables: body.variables });
+            subject = clean(rendered.subject,200);
+            html = rendered.html;
+            text = rendered.text;
+          } catch (error) {
+            return json({ error: clean(error.message,300) },400);
+          }
+        }
         const from = clean(body.from || env.SMTP_FROM_EMAIL || "info@s-d.us.ci",254);
         const fromName = clean(body.fromName || env.SMTP_FROM_NAME || "Sandeep Mail",100);
         if (!validEmail(to) || !validEmail(from) || !subject || (!html && !text)) return json({ error: "Provide valid recipient/from addresses, a subject, and an HTML or text body." },400);
