@@ -65,6 +65,7 @@
           <label>Template name<input name="name" required maxlength="100" placeholder="Welcome email"></label>
           <label>Default subject<input name="subject" required maxlength="200" placeholder="Welcome to our service"></label>
           <label class="full">HTML content<textarea name="html" required rows="8" placeholder="<h1>Welcome, {{name}}!</h1>"></textarea></label>
+          <p class="full muted template-help">Use placeholders such as {{name}} or {{order_id}}. Choose “Use template” to fill them, then review the message before sending.</p>
           <div class="full"><button class="primary" type="submit">Save template</button><span id="templateMessage" role="status"></span></div>
         </form>
         <div id="templateList" class="template-list"></div>
