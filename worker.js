@@ -27,6 +27,16 @@ async function verifyToken(token, secret, adminEmail) {
     return payload;
   } catch { return null; }
 }
+async function signUnsubscribe(contactId, secret) {
+ const key=await crypto.subtle.importKey("raw",enc(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+ return b64url(await crypto.subtle.sign("HMAC",key,enc("unsubscribe:"+contactId)));
+}
+async function verifyUnsubscribe(contactId,token,secret) {
+ try {
+ const key=await crypto.subtle.importKey("raw",enc(secret),{name:"HMAC",hash:"SHA-256"},false,["verify"]);
+ return await crypto.subtle.verify("HMAC",key,fromB64url(token),enc("unsubscribe:"+contactId));
+ } catch { return false; }
+}
 function dbFor(env) {
   if (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN) throw new Error("Turso is not configured. Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.");
   return createClient({ url: env.TURSO_DATABASE_URL, authToken: env.TURSO_AUTH_TOKEN });
@@ -76,6 +86,15 @@ export default {
     }
     if (path === "/health" && method === "GET") return json({ ok: true, service: "Sandeep Mail", runtime: "cloudflare-workers", database: "turso", time: new Date().toISOString() });
 
+    if (path === "/api/unsubscribe" && method === "GET") {
+      const id=Number(url.searchParams.get("id")), token=clean(url.searchParams.get("token"),200);
+      if(!Number.isSafeInteger(id)||id<1||!env.JWT_SECRET||!await verifyUnsubscribe(id,token,env.JWT_SECRET))
+        return new Response("Invalid unsubscribe link.",{status:400,headers:{"content-type":"text/plain; charset=utf-8"}});
+      let udb;
+      try { udb=dbFor(env); await udb.execute({sql:"UPDATE contacts SET status='unsubscribed',unsubscribed_at=CURRENT_TIMESTAMP WHERE id=?",args:[id]}); return new Response("You have been unsubscribed.",{headers:{"content-type":"text/plain; charset=utf-8"}}); }
+      catch { return new Response("Unable to process unsubscribe. Please try again later.",{status:503}); }
+      finally { try{udb?.close()}catch{} }
+    }
     let db;
     try { db = dbFor(env); } catch (e) { return json({ error: e.message }, 503); }
     try {
@@ -126,6 +145,37 @@ export default {
         const result = await db.execute({ sql: "UPDATE contacts SET status='unsubscribed',unsubscribed_at=CURRENT_TIMESTAMP WHERE id=? AND status='subscribed'", args: [Number(contactRoute[1])] });
         if (!result.rowsAffected) return json({ error: "Subscribed contact not found." }, 404);
         return json({ ok: true, message: "Contact unsubscribed." });
+      }
+
+      if (path === "/api/campaigns" && method === "GET") {
+        const rows=await db.execute("SELECT id,name,subject,status,recipient_count,sent_count,failed_count,created_at FROM campaigns ORDER BY id DESC LIMIT 100");
+        return json({campaigns:rows.rows});
+      }
+      if (path === "/api/campaigns" && method === "POST") {
+        const body=await request.json().catch(()=>({}));
+        const name=clean(body.name,100),subject=clean(body.subject,200),htmlTemplate=typeof body.html==="string"?body.html.slice(0,100000):"";
+        if(!name||!subject||!htmlTemplate) return json({error:"Campaign name, subject and HTML are required."},400);
+        if(body.confirm!==true) return json({error:"Review the campaign and confirm before sending."},400);
+        if(!env.BREVO_API_KEY||!env.JWT_SECRET) return json({error:"Brevo or unsubscribe signing is not configured."},503);
+        const result=await db.execute("SELECT id,email,first_name,last_name FROM contacts WHERE status='subscribed' ORDER BY id ASC LIMIT 21");
+        if(!result.rows.length) return json({error:"No subscribed contacts found."},400);
+        if(result.rows.length>20) return json({error:"This release is limited to 20 subscribed contacts per campaign. Queue-based large campaigns are not enabled yet."},413);
+        const created=await db.execute({sql:"INSERT INTO campaigns(name,subject,status,recipient_count) VALUES(?,?,'sending',?)",args:[name,subject,result.rows.length]});
+        const campaignId=Number(created.lastInsertRowid); let sent=0,failed=0;
+        for(const contact of result.rows) {
+          const unsubscribeUrl="https://mail.s-d.us.ci/api/unsubscribe?id="+contact.id+"&token="+await signUnsubscribe(Number(contact.id),env.JWT_SECRET);
+          const values={name:[contact.first_name,contact.last_name].filter(Boolean).join(" ")||contact.email,email:contact.email,unsubscribe_url:unsubscribeUrl};
+          const render=s=>s.replace(/{{\s*(name|email|unsubscribe_url)\s*}}/g,(_m,k)=>String(values[k]).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])));
+          const html=render(htmlTemplate)+'<hr><p style="font-size:12px;color:#667085">You received this email because you subscribed to updates. <a href="'+unsubscribeUrl+'">Unsubscribe</a></p>';
+          try {
+            const messageId=await sendBrevo(env,{to:contact.email,from:clean(env.SMTP_FROM_EMAIL||"info@s-d.us.ci",254),fromName:clean(env.SMTP_FROM_NAME||"Sandeep Mail",100),subject,html,text:"To unsubscribe: "+unsubscribeUrl});
+            await db.execute({sql:"INSERT INTO mail_logs(recipient,sender,subject,status,postal_message_id,delivery_status) VALUES(?,?,?,'sent',?,'pending')",args:[contact.email,clean(env.SMTP_FROM_EMAIL||"info@s-d.us.ci",254),subject,messageId||null]}); sent++;
+          } catch(error) {
+            await db.execute({sql:"INSERT INTO mail_logs(recipient,sender,subject,status,error,delivery_status) VALUES(?,?,?,'failed',?,'failed')",args:[contact.email,clean(env.SMTP_FROM_EMAIL||"info@s-d.us.ci",254),subject,clean(error.message,500)]}); failed++;
+          }
+        }
+        await db.execute({sql:"UPDATE campaigns SET status=?,sent_count=?,failed_count=? WHERE id=?",args:[failed===result.rows.length?"failed":failed?"partial":"completed",sent,failed,campaignId]});
+        return json({ok:true,campaignId,recipientCount:result.rows.length,sent,failed,warning:"Maximum 20 recipients per campaign in this release."},202);
       }
 
       if (path === "/api/keys" && method === "GET") {
