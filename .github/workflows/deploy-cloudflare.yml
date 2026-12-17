@@ -58,12 +58,14 @@ jobs:
           BREVO_API_KEY: ${{ secrets.BREVO_API_KEY }}
           SMTP_FROM_EMAIL: ${{ secrets.SMTP_FROM_EMAIL }}
           SMTP_FROM_NAME: ${{ secrets.SMTP_FROM_NAME }}
+          BREVO_WEBHOOK_SECRET: ${{ secrets.BREVO_WEBHOOK_SECRET }}
         run: |
           node <<'NODE'
           const fs = require("node:fs");
           const names = ["ADMIN_EMAIL","ADMIN_PASSWORD","JWT_SECRET","TURSO_DATABASE_URL","TURSO_AUTH_TOKEN","BREVO_API_KEY","SMTP_FROM_EMAIL","SMTP_FROM_NAME"];
           const values = Object.fromEntries(names.map(name => [name, process.env[name] || ""]));
           if (names.some(name => !values[name])) throw new Error("A required Worker secret is missing.");
+          if (process.env.BREVO_WEBHOOK_SECRET) values.BREVO_WEBHOOK_SECRET = process.env.BREVO_WEBHOOK_SECRET;
           fs.writeFileSync("secrets.json", JSON.stringify(values), { mode: 0o600 });
           NODE
       - name: Deploy Worker with runtime secrets
