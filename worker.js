@@ -375,6 +375,8 @@ export default {
       }
 
       if ((path === "/api/send" && method === "POST") || isPublicSend) {
+        const body = await request.json().catch(() => ({}));
+        let publicWorkspaceId = null;
         if (isPublicSend) {
           const raw = request.headers.get("x-api-key") || "";
           if (!raw.startsWith("sm_live_")) return json({ error: "A valid X-API-Key header is required." }, 401);
@@ -382,15 +384,15 @@ export default {
           const found = await db.execute({ sql: "SELECT k.id,k.key_hash,k.workspace_id,w.plan FROM api_keys k LEFT JOIN workspaces w ON w.id=k.workspace_id WHERE k.prefix=? AND k.revoked_at IS NULL LIMIT 1", args: [prefix] });
           const row = found.rows[0];
           if (!row || !row.workspace_id || await sha256(raw) !== row.key_hash) return json({ error: "Invalid or revoked API key. Create a customer workspace API key in the developer portal." }, 401);
-          const senderDomain = fromDomain(body.from || env.SMTP_FROM_EMAIL || "info@s-d.us.ci");
+          const senderDomain = fromDomain(body.from || "");
           const verified = await db.execute({sql:"SELECT id FROM verified_domains WHERE workspace_id=? AND domain=? AND verified_at IS NOT NULL",args:[row.workspace_id,senderDomain]});
           if (!verified.rows.length) return json({error:"Verify the sender domain in your workspace before sending from it."},403);
           const daily = await db.execute({sql:"SELECT COUNT(*) n FROM mail_logs WHERE workspace_id=? AND status='sent' AND created_at>=datetime('now','start of day')",args:[row.workspace_id]});
+          publicWorkspaceId = Number(row.workspace_id);
           const dailyLimit = row.plan === "free" ? 100 : 1000;
           if (Number(daily.rows[0]?.n||0) >= dailyLimit) return json({error:"Daily sending limit reached for this plan."},429);
           await db.execute({ sql: "UPDATE api_keys SET last_used_at=CURRENT_TIMESTAMP WHERE id=?", args: [row.id] });
         }
-        const body = await request.json().catch(() => ({}));
         const to = clean(body.to,254), subject = clean(body.subject,200);
         const html = typeof body.html === "string" ? body.html.slice(0,200000) : "";
         const text = typeof body.text === "string" ? body.text.slice(0,100000) : "";
@@ -399,7 +401,7 @@ export default {
         if (!validEmail(to) || !validEmail(from) || !subject || (!html && !text)) return json({ error: "Provide valid recipient/from addresses, a subject, and an HTML or text body." },400);
         try {
           const messageId = await sendBrevo(env,{to,from,fromName,subject,html,text});
-          await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,postal_message_id,delivery_status,workspace_id) VALUES (?,?,?,'sent',?,'pending',?)", args: [to,from,subject,messageId || null,isPublicSend ? Number((await db.execute({sql:"SELECT workspace_id FROM api_keys WHERE prefix=? AND revoked_at IS NULL LIMIT 1",args:[(request.headers.get("x-api-key")||"").slice(0,24)]})).rows[0]?.workspace_id||0) : null] });
+          await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,postal_message_id,delivery_status,workspace_id) VALUES (?,?,?,'sent',?,'pending',?)", args: [to,from,subject,messageId || null,publicWorkspaceId] });
           return json({ ok:true, message:"Accepted by Brevo for processing. This does not confirm inbox delivery.", messageId }, isPublicSend ? 202 : 200);
         } catch (e) {
           await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,error,delivery_status) VALUES (?,?,?,'failed',?,'failed')", args: [to,from,subject,clean(e.message,500)] });
