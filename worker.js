@@ -1,5 +1,5 @@
 import { createClient } from "@libsql/client/web";
-import { renderEmailContent } from "./lib/email-template.js";
+import { renderEmailContent } from "./lib/email-template.mjs";
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...headers }
