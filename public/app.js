@@ -32,7 +32,16 @@ function dateLabel(value) {
   const d = new Date(value.replace(' ', 'T') + (value.includes('Z') ? '' : 'Z'));
   return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
 }
-function statusBadge(status) { return '<span class="status ' + (status === 'sent' ? 'sent' : 'failed') + '">' + escapeHtml(status) + '</span>'; }
+function statusBadge(status) {
+  const styles = { sent: 'sent', failed: 'failed' };
+  const labels = { sent: 'Accepted', failed: 'Request failed' };
+  return '<span class="status ' + (styles[status] || 'pending') + '">' + escapeHtml(labels[status] || status || 'Unknown') + '</span>';
+}
+function deliveryBadge(status) {
+  const styles = { delivered:'delivered', bounced:'failed', failed:'failed', delayed:'delayed', held:'held', pending:'pending' };
+  const labels = { delivered:'Delivered', bounced:'Bounced', failed:'Delivery failed', delayed:'Delayed', held:'Held', pending:'Awaiting event' };
+  return '<span class="status ' + (styles[status] || 'pending') + '">' + escapeHtml(labels[status] || status || 'Awaiting event') + '</span>';
+}
 function navigate(page) {
   document.querySelectorAll('.page').forEach(el => el.classList.add('hidden'));
   $(page + 'Page').classList.remove('hidden');
@@ -56,8 +65,8 @@ async function loadLogs() {
   const status = $('logStatus').value;
   const params = new URLSearchParams({page:String(logPage),limit:'20',q,status});
   const data = await api('/api/logs?' + params.toString());
-  const rows = data.rows.map(row => '<tr><td>' + escapeHtml(row.recipient) + '</td><td>' + escapeHtml(row.sender) + '</td><td>' + escapeHtml(row.subject) + '</td><td>' + statusBadge(row.status) + '</td><td>' + escapeHtml(row.postal_message_id || row.error || '—') + '</td><td>' + escapeHtml(dateLabel(row.created_at)) + '</td></tr>').join('');
-  $('logRows').innerHTML = rows || '<tr><td colspan="6">No matching activity.</td></tr>';
+  const rows = data.rows.map(row => '<tr><td>' + escapeHtml(row.recipient) + '</td><td>' + escapeHtml(row.sender) + '</td><td>' + escapeHtml(row.subject) + '</td><td>' + statusBadge(row.status) + '</td><td>' + deliveryBadge(row.delivery_status) + '</td><td>' + escapeHtml(row.delivery_details || row.error || row.postal_message_id || '—') + '</td><td>' + escapeHtml(dateLabel(row.created_at)) + '</td></tr>').join('');
+  $('logRows').innerHTML = rows || '<tr><td colspan="7">No matching activity.</td></tr>';
   const p = data.pagination;
   $('logPageInfo').textContent = p.total ? 'Page ' + p.page + ' of ' + p.pages + ' · ' + p.total + ' records' : 'No records';
   $('logPrev').disabled = !p.hasPrevious;
