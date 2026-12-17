@@ -275,7 +275,6 @@ app.post('/webhooks/postal/:secret', (req, res) => {
     MessageDelayed: 'delayed',
     DeliveryFailed: 'failed',
     MessageDeliveryFailed: 'failed',
-    Held: 'held',
     MessageHeld: 'held',
     MessageBounced: 'bounced'
   };
