@@ -99,6 +99,35 @@ export default {
 
       if (path === "/api/auth/me" && method === "GET") return json({ user: { email: user.email } });
 
+      if (path === "/api/contacts" && method === "GET") {
+        const q = clean(url.searchParams.get("q"), 120);
+        const rows = q
+          ? await db.execute({ sql: "SELECT id,email,first_name,last_name,status,created_at,unsubscribed_at FROM contacts WHERE email LIKE ? OR first_name LIKE ? OR last_name LIKE ? ORDER BY id DESC LIMIT 500", args: ["%"+q+"%","%"+q+"%","%"+q+"%"] })
+          : await db.execute("SELECT id,email,first_name,last_name,status,created_at,unsubscribed_at FROM contacts ORDER BY id DESC LIMIT 500");
+        return json({ contacts: rows.rows });
+      }
+      if (path === "/api/contacts" && method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const email = clean(body.email, 254).toLowerCase();
+        const firstName = clean(body.firstName, 100);
+        const lastName = clean(body.lastName, 100);
+        if (!validEmail(email)) return json({ error: "Provide a valid contact email address." }, 400);
+        if (body.consent !== true) return json({ error: "Confirm that this contact agreed to receive email from you." }, 400);
+        try {
+          const result = await db.execute({ sql: "INSERT INTO contacts (email,first_name,last_name,status,consent_at) VALUES (?,?,?,'subscribed',CURRENT_TIMESTAMP)", args: [email, firstName, lastName] });
+          return json({ id: Number(result.lastInsertRowid), email, firstName, lastName, status: "subscribed" }, 201);
+        } catch (error) {
+          if (/unique/i.test(error.message || "")) return json({ error: "This contact already exists." }, 409);
+          throw error;
+        }
+      }
+      const contactRoute = path.match(/^\\/api\\/contacts\\/(\\d+)$/);
+      if (contactRoute && method === "DELETE") {
+        const result = await db.execute({ sql: "UPDATE contacts SET status='unsubscribed',unsubscribed_at=CURRENT_TIMESTAMP WHERE id=? AND status='subscribed'", args: [Number(contactRoute[1])] });
+        if (!result.rowsAffected) return json({ error: "Subscribed contact not found." }, 404);
+        return json({ ok: true, message: "Contact unsubscribed." });
+      }
+
       if (path === "/api/keys" && method === "GET") {
         const rows = await db.execute("SELECT id,name,prefix,last_used_at,created_at FROM api_keys WHERE revoked_at IS NULL ORDER BY id DESC");
         return json({ keys: rows.rows });
