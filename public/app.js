@@ -117,7 +117,7 @@ $('templateList').addEventListener('click', async event => {
       const data = await api('/api/templates');
       const template = data.templates.find(item => String(item.id) === String(useId));
       if (!template) throw new Error('Template not found.');
-      const variables = [...new Set((template.subject + '\\n' + template.html).match(/{{\\s*[a-zA-Z0-9_.-]+\\s*}}/g) || [])];
+      const variables = [...new Set((template.subject + '\n' + template.html).match(/{{\s*[a-zA-Z0-9_.-]+\s*}}/g) || [])];
       const values = {};
       for (const marker of variables) {
         const key = marker.slice(2, -2).trim();
@@ -125,7 +125,7 @@ $('templateList').addEventListener('click', async event => {
         if (value === null) return;
         values[key] = value;
       }
-      const replaceVariables = input => input.replace(/{{\\s*([a-zA-Z0-9_.-]+)\\s*}}/g, (_match, key) => escapeHtml(values[key] ?? ''));
+      const replaceVariables = input => input.replace(/{{\s*([a-zA-Z0-9_.-]+)\s*}}/g, (_match, key) => escapeHtml(values[key] ?? ''));
       $('sendForm').elements.namedItem('subject').value = replaceVariables(template.subject);
       $('sendForm').elements.namedItem('html').value = replaceVariables(template.html);
       $('sendForm').elements.namedItem('text').value = '';
