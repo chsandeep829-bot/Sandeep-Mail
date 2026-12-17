@@ -60,7 +60,7 @@ async function loadKeys() {
 }
 async function loadTemplates() {
   const data = await api('/api/templates');
-  $('templateList').innerHTML = data.templates.map(t => '<article class="template-card"><h4>' + escapeHtml(t.name) + '</h4><p>' + escapeHtml(t.subject) + '</p><button data-delete-template="' + t.id + '">Delete template</button></article>').join('') || '<p class="muted">No templates saved yet.</p>';
+  $('templateList').innerHTML = data.templates.map(t => '<article class="template-card"><h4>' + escapeHtml(t.name) + '</h4><p>' + escapeHtml(t.subject) + '</p><div class="template-actions"><button class="secondary" data-use-template="' + t.id + '">Use template</button><button data-delete-template="' + t.id + '">Delete</button></div></article>').join('') || '<p class="muted">No templates saved yet.</p>';
 }
 $('loginForm').addEventListener('submit', async event => {
   event.preventDefault(); $('loginError').textContent = '';
@@ -111,7 +111,31 @@ $('templateForm').addEventListener('submit', async event => {
   } catch(error) { $('templateMessage').textContent = error.message; }
 });
 $('templateList').addEventListener('click', async event => {
-  const id = event.target.dataset.deleteTemplate; if (!id) return;
+  const useId = event.target.dataset.useTemplate;
+  if (useId) {
+    try {
+      const data = await api('/api/templates');
+      const template = data.templates.find(item => String(item.id) === String(useId));
+      if (!template) throw new Error('Template not found.');
+      const variables = [...new Set((template.subject + '\\n' + template.html).match(/{{\\s*[a-zA-Z0-9_.-]+\\s*}}/g) || [])];
+      const values = {};
+      for (const marker of variables) {
+        const key = marker.slice(2, -2).trim();
+        const value = prompt('Enter a value for ' + key + ':', '');
+        if (value === null) return;
+        values[key] = value;
+      }
+      const replaceVariables = input => input.replace(/{{\\s*([a-zA-Z0-9_.-]+)\\s*}}/g, (_match, key) => escapeHtml(values[key] ?? ''));
+      $('sendForm').elements.namedItem('subject').value = replaceVariables(template.subject);
+      $('sendForm').elements.namedItem('html').value = replaceVariables(template.html);
+      $('sendForm').elements.namedItem('text').value = '';
+      navigate('compose');
+      notify('Template loaded. Add a recipient and review before sending.');
+    } catch (error) { notify(error.message); }
+    return;
+  }
+  const id = event.target.dataset.deleteTemplate;
+  if (!id || !confirm('Delete this saved template?')) return;
   try { await api('/api/templates/' + id,{method:'DELETE'}); await loadTemplates(); notify('Template deleted.'); }
   catch(error) { notify(error.message); }
 });
