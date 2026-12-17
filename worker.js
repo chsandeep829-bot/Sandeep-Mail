@@ -121,7 +121,7 @@ export default {
           throw error;
         }
       }
-      const contactRoute = path.match(/^\\/api\\/contacts\\/(\\d+)$/);
+      const contactRoute = path.match(/^\/api\/contacts\/(\d+)$/);
       if (contactRoute && method === "DELETE") {
         const result = await db.execute({ sql: "UPDATE contacts SET status='unsubscribed',unsubscribed_at=CURRENT_TIMESTAMP WHERE id=? AND status='subscribed'", args: [Number(contactRoute[1])] });
         if (!result.rowsAffected) return json({ error: "Subscribed contact not found." }, 404);
