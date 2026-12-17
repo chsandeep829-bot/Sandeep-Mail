@@ -274,6 +274,7 @@ $('templateList').addEventListener('click', async event => {
 });
 $('year').textContent = new Date().getFullYear();
 (async function init() {
+  if (new URLSearchParams(location.search).has('reset')) { showLogin(); showAuthForm('resetForm'); return; }
   if (sessionStorage.getItem('sm_customer_token')) return location.replace('/portal.html');
   if (!token) return showLogin();
   try { const me = await api('/api/auth/me'); $('adminEmail').textContent = me.user.email; showApp(); await loadDashboard(); }
