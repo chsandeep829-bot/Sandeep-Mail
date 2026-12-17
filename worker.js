@@ -48,7 +48,7 @@ async function verifyPassword(password, stored) {
 }
 async function requireWorkspaceSession(request, env) {
   try {
-    const token = (request.headers.get("authorization") || "").replace(/^Bearer\\s+/i, "");
+    const token = (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
     const [header, body, signature] = token.split(".");
     if (!header || !body || !signature || !env.JWT_SECRET) return null;
     const key = await crypto.subtle.importKey("raw", enc(env.JWT_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
@@ -221,7 +221,7 @@ export default {
         const result=await db.execute({sql:"INSERT INTO api_keys(name,prefix,key_hash,workspace_id) VALUES(?,?,?,?)",args:[name,prefix,await sha256(secret),workspaceUser.workspaceId]});
         return json({id:Number(result.lastInsertRowid),name,prefix,apiKey:secret,warning:"Copy this key now. It cannot be shown again."},201);
       }
-      const customerKeyDelete=path.match(/^\\/api\\/v2\\/keys\\/(\\d+)$/);
+      const customerKeyDelete=path.match(/^\/api\/v2\/keys\/(\d+)$/);
       if(customerKeyDelete && method==="DELETE") {
         const result=await db.execute({sql:"UPDATE api_keys SET revoked_at=CURRENT_TIMESTAMP WHERE id=? AND workspace_id=? AND revoked_at IS NULL",args:[Number(customerKeyDelete[1]),workspaceUser.workspaceId]});
         if(!result.rowsAffected) return json({error:"Active API key not found."},404);
@@ -233,15 +233,15 @@ export default {
       }
       if(path==="/api/v2/domains" && method==="POST") {
         const body=await request.json().catch(()=>({}));
-        const domain=clean(body.domain,253).toLowerCase().replace(/^https?:\\/\\//,"").replace(/\\/$/,"");
-        if(!/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(domain)) return json({error:"Enter a valid domain name without a URL or path."},400);
+        const domain=clean(body.domain,253).toLowerCase().replace(/^https?:\/\//,"").replace(/\/$/,"");
+        if(!/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain)) return json({error:"Enter a valid domain name without a URL or path."},400);
         const verificationToken="sandeep-mail-verification="+b64url(crypto.getRandomValues(new Uint8Array(24)));
         try {
           const result=await db.execute({sql:"INSERT INTO verified_domains(workspace_id,domain,verification_token) VALUES(?,?,?)",args:[workspaceUser.workspaceId,domain,verificationToken]});
           return json({id:Number(result.lastInsertRowid),domain,record:{type:"TXT",host:"_sandeep-mail."+domain,value:verificationToken},verified:false},201);
         } catch { return json({error:"This domain is already registered in this workspace."},409); }
       }
-      const domainVerify=path.match(/^\\/api\\/v2\\/domains\\/(\\d+)\\/verify$/);
+      const domainVerify=path.match(/^\/api\/v2\/domains\/(\d+)\/verify$/);
       if(domainVerify && method==="POST") {
         const found=await db.execute({sql:"SELECT id,domain,verification_token FROM verified_domains WHERE id=? AND workspace_id=?",args:[Number(domainVerify[1]),workspaceUser.workspaceId]});
         const domain=found.rows[0];
@@ -404,7 +404,7 @@ export default {
           await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,postal_message_id,delivery_status,workspace_id) VALUES (?,?,?,'sent',?,'pending',?)", args: [to,from,subject,messageId || null,publicWorkspaceId] });
           return json({ ok:true, message:"Accepted by Brevo for processing. This does not confirm inbox delivery.", messageId }, isPublicSend ? 202 : 200);
         } catch (e) {
-          await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,error,delivery_status) VALUES (?,?,?,'failed',?,'failed')", args: [to,from,subject,clean(e.message,500)] });
+          await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,error,delivery_status,workspace_id) VALUES (?,?,?,'failed',?,'failed',?)", args: [to,from,subject,clean(e.message,500),publicWorkspaceId] });
           return json({ error: clean(e.message,500) },502);
         }
       }
