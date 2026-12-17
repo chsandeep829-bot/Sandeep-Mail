@@ -97,7 +97,15 @@ $('loginForm').addEventListener('submit', async event => {
   const form = new FormData(event.currentTarget);
   try {
     const data = await api('/api/auth/login', { method:'POST', body:JSON.stringify({email:form.get('email'),password:form.get('password')}) });
-    token = data.token; sessionStorage.setItem('sm_token', token);
+    if (data.role === 'customer') {
+      sessionStorage.removeItem('sm_token');
+      sessionStorage.setItem('sm_customer_token', data.token);
+      location.replace('/portal.html');
+      return;
+    }
+    token = data.token;
+    sessionStorage.removeItem('sm_customer_token');
+    sessionStorage.setItem('sm_token', token);
     $('adminEmail').textContent = data.user.email; showApp(); await loadDashboard();
   } catch (error) { $('loginError').textContent = error.message; }
 });
@@ -220,6 +228,7 @@ $('templateList').addEventListener('click', async event => {
 });
 $('year').textContent = new Date().getFullYear();
 (async function init() {
+  if (sessionStorage.getItem('sm_customer_token')) return location.replace('/portal.html');
   if (!token) return showLogin();
   try { const me = await api('/api/auth/me'); $('adminEmail').textContent = me.user.email; showApp(); await loadDashboard(); }
   catch { showLogin(); }
