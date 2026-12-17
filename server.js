@@ -55,6 +55,18 @@ db.exec(`
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   );
 `);
+const mailLogColumns = db.prepare('PRAGMA table_info(mail_logs)').all().map(column => column.name);
+if (!mailLogColumns.includes('delivery_status')) db.exec("ALTER TABLE mail_logs ADD COLUMN delivery_status TEXT NOT NULL DEFAULT 'pending'");
+if (!mailLogColumns.includes('delivery_details')) db.exec('ALTER TABLE mail_logs ADD COLUMN delivery_details TEXT');
+if (!mailLogColumns.includes('delivered_at')) db.exec('ALTER TABLE mail_logs ADD COLUMN delivered_at TEXT');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS postal_webhook_events (
+    event_hash TEXT PRIMARY KEY,
+    event_type TEXT NOT NULL,
+    postal_message_id TEXT,
+    received_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+`);
 
 const adminEmail = process.env.ADMIN_EMAIL.trim().toLowerCase();
 const adminHash = bcrypt.hashSync(process.env.ADMIN_PASSWORD, 12);
@@ -142,8 +154,10 @@ app.get('/api/dashboard', auth, (_req, res) => {
   const total = db.prepare('SELECT COUNT(*) AS n FROM mail_logs').get().n;
   const sent = db.prepare("SELECT COUNT(*) AS n FROM mail_logs WHERE status = 'sent'").get().n;
   const failed = db.prepare("SELECT COUNT(*) AS n FROM mail_logs WHERE status = 'failed'").get().n;
-  const recent = db.prepare('SELECT id, recipient, sender, subject, status, postal_message_id, error, created_at FROM mail_logs ORDER BY id DESC LIMIT 30').all();
-  res.json({ stats: { total, sent, failed }, recent, postalConfigured: Boolean(process.env.POSTAL_BASE_URL && process.env.POSTAL_API_KEY) });
+  const delivered = db.prepare("SELECT COUNT(*) AS n FROM mail_logs WHERE delivery_status = 'delivered'").get().n;
+  const bounced = db.prepare("SELECT COUNT(*) AS n FROM mail_logs WHERE delivery_status = 'bounced'").get().n;
+  const recent = db.prepare('SELECT id, recipient, sender, subject, status, delivery_status, delivery_details, postal_message_id, error, created_at FROM mail_logs ORDER BY id DESC LIMIT 30').all();
+  res.json({ stats: { total, sent, failed, delivered, bounced }, recent, postalConfigured: Boolean(process.env.POSTAL_BASE_URL && process.env.POSTAL_API_KEY) });
 });
 
 app.post('/api/send', auth, async (req, res) => {
@@ -231,6 +245,56 @@ app.delete('/api/templates/:id', auth, (req, res) => {
   res.json({ ok: true });
 });
 
+
+// Legacy Postal webhooks do not document signed request headers. Protect this endpoint
+// with a long random URL secret and HTTPS; never expose the webhook URL publicly.
+app.post('/webhooks/postal/:secret', (req, res) => {
+  const configured = process.env.POSTAL_WEBHOOK_SECRET || '';
+  const supplied = typeof req.params.secret === 'string' ? req.params.secret : '';
+  const expectedBuffer = Buffer.from(configured);
+  const suppliedBuffer = Buffer.from(supplied);
+  if (expectedBuffer.length < 32 || expectedBuffer.length !== suppliedBuffer.length ||
+      !crypto.timingSafeEqual(expectedBuffer, suppliedBuffer)) {
+    return res.status(404).json({ error: 'Not found.' });
+  }
+
+  const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : null;
+  if (!body) return res.status(400).json({ error: 'Invalid webhook payload.' });
+  const bounced = body.original_message && body.bounce;
+  const message = bounced ? body.original_message : body.message;
+  const eventType = bounced ? 'MessageBounced' : cleanText(body.status, 80);
+  const statusMap = {
+    Sent: 'delivered',
+    MessageSent: 'delivered',
+    Delayed: 'delayed',
+    MessageDelayed: 'delayed',
+    DeliveryFailed: 'failed',
+    MessageDeliveryFailed: 'failed',
+    Held: 'held',
+    MessageHeld: 'held',
+    MessageBounced: 'bounced'
+  };
+  const deliveryStatus = statusMap[eventType];
+  if (!deliveryStatus || !message || typeof message !== 'object') {
+    return res.status(202).json({ ok: true, ignored: true });
+  }
+  const messageId = cleanText(message.message_id, 254);
+  if (!messageId) return res.status(202).json({ ok: true, ignored: true });
+
+  const eventHash = crypto.createHash('sha256').update(JSON.stringify(body)).digest('hex');
+  const inserted = db.prepare('INSERT OR IGNORE INTO postal_webhook_events (event_hash,event_type,postal_message_id) VALUES (?,?,?)')
+    .run(eventHash, eventType, messageId);
+  if (!inserted.changes) return res.status(200).json({ ok: true, duplicate: true });
+
+  const details = cleanText(body.details || body.output || (bounced ? body.bounce?.subject : ''), 1000);
+  const deliveredAt = deliveryStatus === 'delivered'
+    ? new Date(Number(body.timestamp) ? Number(body.timestamp) * 1000 : Date.now()).toISOString()
+    : null;
+  const update = db.prepare('UPDATE mail_logs SET delivery_status = ?, delivery_details = ?, delivered_at = COALESCE(?, delivered_at) WHERE postal_message_id = ?')
+    .run(deliveryStatus, details || null, deliveredAt, messageId);
+  res.status(200).json({ ok: true, matched: update.changes });
+});
+
 app.get('/api/logs', auth, (req, res) => {
   const requestedPage = Number.parseInt(req.query.page, 10) || 1;
   const requestedLimit = Number.parseInt(req.query.limit, 10) || 20;
@@ -249,13 +313,13 @@ app.get('/api/logs', auth, (req, res) => {
   const total = db.prepare('SELECT COUNT(*) AS n FROM mail_logs' + where).get(...params).n;
   const pages = Math.max(1, Math.ceil(total / limit));
   const page = Math.min(Math.max(1, requestedPage), pages);
-  const rows = db.prepare('SELECT id,recipient,sender,subject,status,postal_message_id,error,created_at FROM mail_logs' + where + ' ORDER BY id DESC LIMIT ? OFFSET ?').all(...params, limit, (page - 1) * limit);
+  const rows = db.prepare('SELECT id,recipient,sender,subject,status,delivery_status,delivery_details,postal_message_id,error,created_at FROM mail_logs' + where + ' ORDER BY id DESC LIMIT ? OFFSET ?').all(...params, limit, (page - 1) * limit);
   res.json({ rows, pagination: { page, limit, total, pages, hasPrevious: page > 1, hasNext: page < pages } });
 });
 
 app.get('/api/logs/export', auth, (_req, res) => {
-  const rows = db.prepare('SELECT id,recipient,sender,subject,status,postal_message_id,error,created_at FROM mail_logs ORDER BY id DESC LIMIT 5000').all();
-  const columns = ['id','recipient','sender','subject','status','postal_message_id','error','created_at'];
+  const rows = db.prepare('SELECT id,recipient,sender,subject,status,delivery_status,delivery_details,postal_message_id,error,created_at FROM mail_logs ORDER BY id DESC LIMIT 5000').all();
+  const columns = ['id','recipient','sender','subject','status','delivery_status','delivery_details','postal_message_id','error','created_at'];
   const csv = [columns.join(','), ...rows.map(row => columns.map(k => '"' + String(row[k] ?? '').replace(/"/g, '""') + '"').join(','))].join('\n');
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');
   res.setHeader('Content-Disposition', 'attachment; filename="sandeep-mail-logs.csv"');
