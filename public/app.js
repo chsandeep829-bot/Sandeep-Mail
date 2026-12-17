@@ -46,8 +46,9 @@ function navigate(page) {
   document.querySelectorAll('.page').forEach(el => el.classList.add('hidden'));
   $(page + 'Page').classList.remove('hidden');
   document.querySelectorAll('.nav-link').forEach(el => el.classList.toggle('active', el.dataset.page === page));
-  $('pageTitle').textContent = ({overview:'Overview',compose:'Compose email',templates:'Templates',logs:'Email activity',keys:'API keys'})[page];
+  $('pageTitle').textContent = ({overview:'Overview',compose:'Compose email',contacts:'Contacts',templates:'Templates',logs:'Email activity',keys:'API keys'})[page];
   if (page === 'logs') loadLogs();
+  if (page === 'contacts') loadContacts();
   if (page === 'templates') loadTemplates();
   if (page === 'keys') loadKeys();
 }
@@ -76,6 +77,11 @@ async function loadLogs() {
 async function loadKeys() {
   const data = await api('/api/keys');
   $('apiKeyList').innerHTML = data.keys.map(key => '<article class="key-card"><div><b>' + escapeHtml(key.name) + '</b><p>' + escapeHtml(key.prefix) + '••••••••</p><small>Created ' + escapeHtml(dateLabel(key.created_at)) + ' · Last used ' + escapeHtml(dateLabel(key.last_used_at)) + '</small></div><button class="revoke-key" data-revoke-key="' + key.id + '">Revoke</button></article>').join('') || '<p class="muted">No active API keys. Create one to connect an app or website.</p>';
+}
+async function loadContacts() {
+  const q = $('contactSearch').value.trim();
+  const data = await api('/api/contacts' + (q ? '?q=' + encodeURIComponent(q) : ''));
+  $('contactRows').innerHTML = data.contacts.map(contact => '<tr><td>' + escapeHtml(contact.email) + '</td><td>' + escapeHtml([contact.first_name,contact.last_name].filter(Boolean).join(' ')) + '</td><td>' + escapeHtml(contact.status) + '</td><td>' + escapeHtml(dateLabel(contact.created_at)) + '</td><td>' + (contact.status === 'subscribed' ? '<button class="revoke-key" data-unsubscribe-contact="' + contact.id + '">Unsubscribe</button>' : '—') + '</td></tr>').join('') || '<tr><td colspan="5">No contacts found.</td></tr>';
 }
 async function loadTemplates() {
   const data = await api('/api/templates');
@@ -130,6 +136,34 @@ $('sendForm').addEventListener('submit', async event => {
     const result = await api('/api/send', {method:'POST',body:JSON.stringify(Object.fromEntries(form.entries()))});
     $('sendMessage').textContent = result.message; event.currentTarget.reset(); notify('Brevo accepted the email request.'); await loadDashboard();
   } catch(error) { $('sendMessage').textContent = error.message; }
+});
+$('contactForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  const body = Object.fromEntries(form.entries());
+  body.consent = form.get('consent') === 'on';
+  $('contactMessage').textContent = 'Adding…';
+  try {
+    await api('/api/contacts', {method:'POST', body:JSON.stringify(body)});
+    event.currentTarget.reset();
+    $('contactMessage').textContent = 'Contact added.';
+    await loadContacts();
+    notify('Contact added to your audience.');
+  } catch(error) { $('contactMessage').textContent = error.message; }
+});
+let contactSearchTimer;
+$('contactSearch').addEventListener('input', () => {
+  clearTimeout(contactSearchTimer);
+  contactSearchTimer = setTimeout(() => loadContacts().catch(error => notify(error.message)), 250);
+});
+$('contactRows').addEventListener('click', async event => {
+  const id = event.target.dataset.unsubscribeContact;
+  if (!id || !confirm('Unsubscribe this contact?')) return;
+  try {
+    await api('/api/contacts/' + id, {method:'DELETE'});
+    await loadContacts();
+    notify('Contact unsubscribed.');
+  } catch(error) { notify(error.message); }
 });
 $('templateForm').addEventListener('submit', async event => {
   event.preventDefault(); const form = new FormData(event.currentTarget);
