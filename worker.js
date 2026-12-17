@@ -27,6 +27,37 @@ async function verifyToken(token, secret, adminEmail) {
     return payload;
   } catch { return null; }
 }
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const material = await crypto.subtle.importKey("raw", enc(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt, iterations: 120000, hash: "SHA-256" }, material, 256);
+  return "pbkdf2$120000$" + b64url(salt) + "$" + b64url(bits);
+}
+async function verifyPassword(password, stored) {
+  try {
+    const [scheme, rounds, saltText, hashText] = stored.split("$");
+    if (scheme !== "pbkdf2" || Number(rounds) !== 120000 || !saltText || !hashText) return false;
+    const material = await crypto.subtle.importKey("raw", enc(password), "PBKDF2", false, ["deriveBits"]);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", salt: fromB64url(saltText), iterations: 120000, hash: "SHA-256" }, material, 256));
+    const expected = fromB64url(hashText);
+    if (bits.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < bits.length; i += 1) diff |= bits[i] ^ expected[i];
+    return diff === 0;
+  } catch { return false; }
+}
+async function requireWorkspaceSession(request, env) {
+  try {
+    const token = (request.headers.get("authorization") || "").replace(/^Bearer\\s+/i, "");
+    const [header, body, signature] = token.split(".");
+    if (!header || !body || !signature || !env.JWT_SECRET) return null;
+    const key = await crypto.subtle.importKey("raw", enc(env.JWT_SECRET), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+    if (!await crypto.subtle.verify("HMAC", key, fromB64url(signature), enc(header + "." + body))) return null;
+    const payload = JSON.parse(new TextDecoder().decode(fromB64url(body)));
+    if (payload.iss !== "sandeep-mail-customer" || !Number.isSafeInteger(payload.userId) || !Number.isSafeInteger(payload.workspaceId) || payload.exp < Math.floor(Date.now() / 1000)) return null;
+    return payload;
+  } catch { return null; }
+}
 async function signUnsubscribe(contactId, secret) {
  const key=await crypto.subtle.importKey("raw",enc(secret),{name:"HMAC",hash:"SHA-256"},false,["sign"]);
  return b64url(await crypto.subtle.sign("HMAC",key,enc("unsubscribe:"+contactId)));
@@ -37,6 +68,7 @@ async function verifyUnsubscribe(contactId,token,secret) {
  return await crypto.subtle.verify("HMAC",key,fromB64url(token),enc("unsubscribe:"+contactId));
  } catch { return false; }
 }
+function fromDomain(address) { return String(address||"").split("@").pop().toLowerCase().trim(); }
 function dbFor(env) {
   if (!env.TURSO_DATABASE_URL || !env.TURSO_AUTH_TOKEN) throw new Error("Turso is not configured. Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN.");
   return createClient({ url: env.TURSO_DATABASE_URL, authToken: env.TURSO_AUTH_TOKEN });
@@ -109,14 +141,129 @@ export default {
         return json({ token, user: { email: expectedEmail }, expiresIn: 28800 });
       }
 
+      if (path === "/api/v2/auth/register" && method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const email = clean(body.email, 254).toLowerCase();
+        const password = typeof body.password === "string" ? body.password : "";
+        const workspaceName = clean(body.workspaceName || "My workspace", 100);
+        if (!validEmail(email) || password.length < 12 || password.length > 128) return json({ error: "Enter a valid email and a password between 12 and 128 characters." }, 400);
+        if (!env.JWT_SECRET || env.JWT_SECRET.length < 32 || !env.BREVO_API_KEY) return json({ error: "Account verification email service is not configured." }, 503);
+        const exists = await db.execute({ sql: "SELECT id FROM users WHERE email=?", args: [email] });
+        if (exists.rows.length) return json({ error: "An account with this email already exists." }, 409);
+        const passwordHash = await hashPassword(password);
+        const userResult = await db.execute({ sql: "INSERT INTO users(email,password_hash) VALUES(?,?)", args: [email,passwordHash] });
+        const userId = Number(userResult.lastInsertRowid);
+        const slug = "ws-" + crypto.randomUUID().slice(0, 8);
+        const workspaceResult = await db.execute({ sql: "INSERT INTO workspaces(name,slug,owner_user_id) VALUES(?,?,?)", args: [workspaceName,slug,userId] });
+        const workspaceId = Number(workspaceResult.lastInsertRowid);
+        await db.execute({ sql: "INSERT INTO workspace_members(workspace_id,user_id,role) VALUES(?,?,'owner')", args: [workspaceId,userId] });
+        const verificationToken = b64url(crypto.getRandomValues(new Uint8Array(32)));
+        await db.execute({ sql: "INSERT INTO email_verification_tokens(user_id,token_hash,expires_at) VALUES(?,?,datetime('now','+24 hours'))", args: [userId,await sha256(verificationToken)] });
+        const verifyUrl = "https://mail.s-d.us.ci/api/v2/auth/verify-email?token=" + encodeURIComponent(verificationToken);
+        try {
+          await sendBrevo(env,{to:email,from:clean(env.SMTP_FROM_EMAIL||"info@s-d.us.ci",254),fromName:clean(env.SMTP_FROM_NAME||"Sandeep Mail",100),subject:"Verify your Sandeep Mail account",html:"<p>Welcome to Sandeep Mail.</p><p><a href=\"" + verifyUrl + "\">Verify your email address</a></p><p>This link expires in 24 hours.</p>",text:"Verify your Sandeep Mail account: "+verifyUrl});
+        } catch (error) {
+          console.error("Account verification email failed", clean(error.message,200));
+          return json({ error: "Account created, but the verification email could not be sent. Contact support." }, 503);
+        }
+        return json({ ok:true,message:"Account created. Check your inbox to verify your email before signing in." },201);
+      }
+      if (path === "/api/v2/auth/verify-email" && method === "GET") {
+        const token = clean(url.searchParams.get("token"),200);
+        if (!token) return new Response("Verification token is missing.",{status:400});
+        const found = await db.execute({sql:"SELECT id,user_id FROM email_verification_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP",args:[await sha256(token)]});
+        const row = found.rows[0];
+        if (!row) return new Response("This verification link is invalid or expired.",{status:400});
+        await db.execute({sql:"UPDATE users SET email_verified_at=CURRENT_TIMESTAMP WHERE id=?",args:[row.user_id]});
+        await db.execute({sql:"UPDATE email_verification_tokens SET used_at=CURRENT_TIMESTAMP WHERE id=?",args:[row.id]});
+        return new Response("Your email is verified. You can now sign in to Sandeep Mail.",{headers:{"content-type":"text/plain; charset=utf-8"}});
+      }
+      if (path === "/api/v2/auth/login" && method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const email = clean(body.email,254).toLowerCase();
+        const password = typeof body.password === "string" ? body.password : "";
+        const found = await db.execute({sql:"SELECT u.id,u.email,u.password_hash,u.email_verified_at,w.id workspace_id,w.name workspace_name,m.role FROM users u JOIN workspace_members m ON m.user_id=u.id JOIN workspaces w ON w.id=m.workspace_id WHERE u.email=? AND w.status='active' ORDER BY w.id LIMIT 1",args:[email]});
+        const account = found.rows[0];
+        if (!account || !await verifyPassword(password,account.password_hash)) return json({error:"Invalid email or password."},401);
+        if (!account.email_verified_at) return json({error:"Verify your email address before signing in."},403);
+        const now = Math.floor(Date.now()/1000);
+        const token = await signToken({iss:"sandeep-mail-customer",userId:Number(account.id),workspaceId:Number(account.workspace_id),email:account.email,role:account.role,iat:now,exp:now+28800},env.JWT_SECRET);
+        return json({token,user:{id:Number(account.id),email:account.email},workspace:{id:Number(account.workspace_id),name:account.workspace_name},expiresIn:28800});
+      }
+
       const isPublicSend = path === "/api/v1/emails" && method === "POST";
+      const isPublicV2Auth = path === "/api/v2/auth/register" || path === "/api/v2/auth/login" || path === "/api/v2/auth/verify-email";
       let user = null;
-      if (!isPublicSend) {
+      let workspaceUser = null;
+      if (path.startsWith("/api/v2/") && !isPublicV2Auth) {
+        workspaceUser = await requireWorkspaceSession(request,env);
+        if (!workspaceUser) return json({error:"Customer authentication required."},401);
+      } else if (!isPublicSend && !isPublicV2Auth) {
         user = await requireAdmin(request, env);
         if (!user && !(path.startsWith("/webhooks/") && method === "POST")) return json({ error: "Authentication required." }, 401);
       }
 
       if (path === "/api/auth/me" && method === "GET") return json({ user: { email: user.email } });
+      if (path === "/api/v2/me" && method === "GET") {
+        const result = await db.execute({sql:"SELECT u.id,u.email,w.id workspace_id,w.name workspace_name,w.plan,w.status FROM users u JOIN workspaces w ON w.id=? WHERE u.id=?",args:[workspaceUser.workspaceId,workspaceUser.userId]});
+        return result.rows[0] ? json({user:{id:Number(result.rows[0].id),email:result.rows[0].email},workspace:{id:Number(result.rows[0].workspace_id),name:result.rows[0].workspace_name,plan:result.rows[0].plan,status:result.rows[0].status}}) : json({error:"Workspace not found."},404);
+      }
+      if (path === "/api/v2/keys" && method === "GET") {
+        const rows=await db.execute({sql:"SELECT id,name,prefix,last_used_at,created_at FROM api_keys WHERE workspace_id=? AND revoked_at IS NULL ORDER BY id DESC",args:[workspaceUser.workspaceId]});
+        return json({keys:rows.rows});
+      }
+      if (path === "/api/v2/keys" && method === "POST") {
+        const body=await request.json().catch(()=>({}));
+        const name=clean(body.name,80);
+        if(!name) return json({error:"Enter a name for this API key."},400);
+        const secret="sm_live_"+Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,"0")).join("");
+        const prefix=secret.slice(0,24);
+        const result=await db.execute({sql:"INSERT INTO api_keys(name,prefix,key_hash,workspace_id) VALUES(?,?,?,?)",args:[name,prefix,await sha256(secret),workspaceUser.workspaceId]});
+        return json({id:Number(result.lastInsertRowid),name,prefix,apiKey:secret,warning:"Copy this key now. It cannot be shown again."},201);
+      }
+      const customerKeyDelete=path.match(/^\\/api\\/v2\\/keys\\/(\\d+)$/);
+      if(customerKeyDelete && method==="DELETE") {
+        const result=await db.execute({sql:"UPDATE api_keys SET revoked_at=CURRENT_TIMESTAMP WHERE id=? AND workspace_id=? AND revoked_at IS NULL",args:[Number(customerKeyDelete[1]),workspaceUser.workspaceId]});
+        if(!result.rowsAffected) return json({error:"Active API key not found."},404);
+        return json({ok:true});
+      }
+      if(path==="/api/v2/domains" && method==="GET") {
+        const rows=await db.execute({sql:"SELECT id,domain,verification_token,verified_at,created_at FROM verified_domains WHERE workspace_id=? ORDER BY id DESC",args:[workspaceUser.workspaceId]});
+        return json({domains:rows.rows.map(row=>({...row,verified:Boolean(row.verified_at)}))});
+      }
+      if(path==="/api/v2/domains" && method==="POST") {
+        const body=await request.json().catch(()=>({}));
+        const domain=clean(body.domain,253).toLowerCase().replace(/^https?:\\/\\//,"").replace(/\\/$/,"");
+        if(!/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$/.test(domain)) return json({error:"Enter a valid domain name without a URL or path."},400);
+        const verificationToken="sandeep-mail-verification="+b64url(crypto.getRandomValues(new Uint8Array(24)));
+        try {
+          const result=await db.execute({sql:"INSERT INTO verified_domains(workspace_id,domain,verification_token) VALUES(?,?,?)",args:[workspaceUser.workspaceId,domain,verificationToken]});
+          return json({id:Number(result.lastInsertRowid),domain,record:{type:"TXT",host:"_sandeep-mail."+domain,value:verificationToken},verified:false},201);
+        } catch { return json({error:"This domain is already registered in this workspace."},409); }
+      }
+      const domainVerify=path.match(/^\\/api\\/v2\\/domains\\/(\\d+)\\/verify$/);
+      if(domainVerify && method==="POST") {
+        const found=await db.execute({sql:"SELECT id,domain,verification_token FROM verified_domains WHERE id=? AND workspace_id=?",args:[Number(domainVerify[1]),workspaceUser.workspaceId]});
+        const domain=found.rows[0];
+        if(!domain) return json({error:"Domain not found."},404);
+        const dns=await fetch("https://cloudflare-dns.com/dns-query?name="+encodeURIComponent("_sandeep-mail."+domain.domain)+"&type=TXT",{headers:{accept:"application/dns-json"}});
+        if(!dns.ok) return json({error:"DNS verification lookup failed. Try again shortly."},502);
+        const dnsData=await dns.json();
+        const foundTxt=(dnsData.Answer||[]).some(answer=>String(answer.data||"").replace(/^"+|"+$/g,"").replace(/"/g,"")===domain.verification_token);
+        if(!foundTxt) return json({verified:false,error:"TXT record not found yet. Check the host and value, then retry."},409);
+        await db.execute({sql:"UPDATE verified_domains SET verified_at=COALESCE(verified_at,CURRENT_TIMESTAMP) WHERE id=? AND workspace_id=?",args:[domain.id,workspaceUser.workspaceId]});
+        return json({verified:true,domain:domain.domain});
+      }
+      if(path==="/api/v2/logs" && method==="GET") {
+        const rows=await db.execute({sql:"SELECT id,recipient,sender,subject,status,delivery_status,postal_message_id,error,created_at FROM mail_logs WHERE workspace_id=? ORDER BY id DESC LIMIT 100",args:[workspaceUser.workspaceId]});
+        return json({logs:rows.rows});
+      }
+      if(path==="/api/v2/dashboard" && method==="GET") {
+        const stats=await db.execute({sql:"SELECT COUNT(*) total,SUM(CASE WHEN status='sent' THEN 1 ELSE 0 END) accepted,SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed FROM mail_logs WHERE workspace_id=? AND created_at>=datetime('now','-30 days')",args:[workspaceUser.workspaceId]});
+        const keys=await db.execute({sql:"SELECT COUNT(*) n FROM api_keys WHERE workspace_id=? AND revoked_at IS NULL",args:[workspaceUser.workspaceId]});
+        const domains=await db.execute({sql:"SELECT COUNT(*) n FROM verified_domains WHERE workspace_id=? AND verified_at IS NOT NULL",args:[workspaceUser.workspaceId]});
+        return json({stats:stats.rows[0],activeKeys:Number(keys.rows[0]?.n||0),verifiedDomains:Number(domains.rows[0]?.n||0),limits:{freeDailyEmails:100}});
+      }
 
       if (path === "/api/contacts" && method === "GET") {
         const q = clean(url.searchParams.get("q"), 120);
@@ -232,9 +379,15 @@ export default {
           const raw = request.headers.get("x-api-key") || "";
           if (!raw.startsWith("sm_live_")) return json({ error: "A valid X-API-Key header is required." }, 401);
           const prefix = raw.slice(0,24);
-          const found = await db.execute({ sql: "SELECT id,key_hash FROM api_keys WHERE prefix=? AND revoked_at IS NULL LIMIT 1", args: [prefix] });
+          const found = await db.execute({ sql: "SELECT k.id,k.key_hash,k.workspace_id,w.plan FROM api_keys k LEFT JOIN workspaces w ON w.id=k.workspace_id WHERE k.prefix=? AND k.revoked_at IS NULL LIMIT 1", args: [prefix] });
           const row = found.rows[0];
-          if (!row || await sha256(raw) !== row.key_hash) return json({ error: "Invalid or revoked API key." }, 401);
+          if (!row || !row.workspace_id || await sha256(raw) !== row.key_hash) return json({ error: "Invalid or revoked API key. Create a customer workspace API key in the developer portal." }, 401);
+          const senderDomain = fromDomain(body.from || env.SMTP_FROM_EMAIL || "info@s-d.us.ci");
+          const verified = await db.execute({sql:"SELECT id FROM verified_domains WHERE workspace_id=? AND domain=? AND verified_at IS NOT NULL",args:[row.workspace_id,senderDomain]});
+          if (!verified.rows.length) return json({error:"Verify the sender domain in your workspace before sending from it."},403);
+          const daily = await db.execute({sql:"SELECT COUNT(*) n FROM mail_logs WHERE workspace_id=? AND status='sent' AND created_at>=datetime('now','start of day')",args:[row.workspace_id]});
+          const dailyLimit = row.plan === "free" ? 100 : 1000;
+          if (Number(daily.rows[0]?.n||0) >= dailyLimit) return json({error:"Daily sending limit reached for this plan."},429);
           await db.execute({ sql: "UPDATE api_keys SET last_used_at=CURRENT_TIMESTAMP WHERE id=?", args: [row.id] });
         }
         const body = await request.json().catch(() => ({}));
@@ -246,7 +399,7 @@ export default {
         if (!validEmail(to) || !validEmail(from) || !subject || (!html && !text)) return json({ error: "Provide valid recipient/from addresses, a subject, and an HTML or text body." },400);
         try {
           const messageId = await sendBrevo(env,{to,from,fromName,subject,html,text});
-          await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,postal_message_id,delivery_status) VALUES (?,?,?,'sent',?,'pending')", args: [to,from,subject,messageId || null] });
+          await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,postal_message_id,delivery_status,workspace_id) VALUES (?,?,?,'sent',?,'pending',?)", args: [to,from,subject,messageId || null,isPublicSend ? Number((await db.execute({sql:"SELECT workspace_id FROM api_keys WHERE prefix=? AND revoked_at IS NULL LIMIT 1",args:[(request.headers.get("x-api-key")||"").slice(0,24)]})).rows[0]?.workspace_id||0) : null] });
           return json({ ok:true, message:"Accepted by Brevo for processing. This does not confirm inbox delivery.", messageId }, isPublicSend ? 202 : 200);
         } catch (e) {
           await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,error,delivery_status) VALUES (?,?,?,'failed',?,'failed')", args: [to,from,subject,clean(e.message,500)] });
