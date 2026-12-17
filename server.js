@@ -60,6 +60,7 @@ const adminEmail = process.env.ADMIN_EMAIL.trim().toLowerCase();
 const adminHash = bcrypt.hashSync(process.env.ADMIN_PASSWORD, 12);
 const tokenSecret = process.env.JWT_SECRET;
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false });
+const apiSendLimiter = rateLimit({ windowMs: 60 * 1000, limit: 60, standardHeaders: 'draft-7', legacyHeaders: false });
 app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], connectSrc: ["'self'"], imgSrc: ["'self'", 'data:'] } } }));
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: false, limit: '1mb' }));
@@ -180,7 +181,7 @@ app.post('/api/send', auth, async (req, res) => {
 });
 
 
-app.post('/api/v1/emails', apiKeyAuth, async (req, res) => {
+app.post('/api/v1/emails', apiSendLimiter, apiKeyAuth, async (req, res) => {
   const to = cleanText(req.body.to, 254);
   const subject = cleanText(req.body.subject, 200);
   const html = typeof req.body.html === 'string' ? req.body.html.slice(0, 200000) : '';
