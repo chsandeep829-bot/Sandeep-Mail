@@ -9,7 +9,8 @@
     "dev": "wrangler dev",
     "test": "node --test",
     "deploy": "wrangler deploy --config wrangler.jsonc",
-    "db:migrate": "node scripts/migrate-turso.mjs"
+    "db:migrate": "node scripts/migrate-turso.mjs",
+    "db:import-sqlite": "node scripts/import-sqlite-to-turso.mjs"
   },
   "engines": {
     "node": ">=20"
