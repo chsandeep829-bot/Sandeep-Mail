@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="Sandeep Mail — self-hosted email delivery dashboard">
+  <title>Sandeep Mail | Sandeep Developments</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div id="loginView" class="login-wrap">
+    <form id="loginForm" class="login-card">
+      <div class="brand-mark">S</div>
+      <p class="eyebrow">SANDEEP DEVELOPMENTS</p>
+      <h1>Sandeep Mail</h1>
+      <p class="muted">Your self-hosted email workspace.</p>
+      <label>Email address<input name="email" type="email" autocomplete="username" required placeholder="admin@example.com"></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required placeholder="Your admin password"></label>
+      <button class="primary" type="submit">Sign in</button>
+      <p id="loginError" class="error" role="alert"></p>
+      <p class="fine">Private admin access · Powered by open-source software</p>
+    </form>
+  </div>
+  <div id="appView" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark small">S</span><span><b>Sandeep Mail</b><small>MAIL WORKSPACE</small></span></div>
+      <nav>
+        <button class="nav-link active" data-page="overview">Overview</button>
+        <button class="nav-link" data-page="compose">Compose email</button>
+        <button class="nav-link" data-page="templates">Templates</button>
+        <button class="nav-link" data-page="logs">Email activity</button>
+      </nav>
+      <div class="side-bottom"><span class="status-dot"></span> Self-hosted workspace<button id="logoutBtn" class="logout">Sign out</button></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div><p class="eyebrow">EMAIL PLATFORM</p><h2 id="pageTitle">Overview</h2></div><span id="adminEmail" class="admin-pill"></span></header>
+      <section id="overviewPage" class="page">
+        <div class="welcome"><div><p class="eyebrow light">SANDEEP DEVELOPMENTS</p><h1>Email delivery, in one place.</h1><p>Manage sending, reusable templates and delivery activity.</p></div><div class="welcome-icon">✉</div></div>
+        <div id="postalNotice" class="notice hidden">Postal is not configured yet. Add your Postal URL and server API key to the environment settings.</div>
+        <div class="stats">
+          <article class="stat"><span>Total requests</span><strong id="totalCount">0</strong><small>Recorded by this workspace</small></article>
+          <article class="stat"><span>Accepted by Postal</span><strong id="sentCount">0</strong><small>Accepted, not guaranteed inbox delivery</small></article>
+          <article class="stat"><span>Failed requests</span><strong id="failedCount">0</strong><small>Review the activity log</small></article>
+        </div>
+        <div class="section-head"><div><h3>Recent activity</h3><p>Latest email requests</p></div><button class="secondary" data-go="logs">View all activity</button></div>
+        <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Subject</th><th>Status</th><th>Date</th></tr></thead><tbody id="recentRows"><tr><td colspan="4">No activity yet.</td></tr></tbody></table></div>
+      </section>
+      <section id="composePage" class="page hidden">
+        <div class="section-head"><div><h3>Compose email</h3><p>Send through your configured Postal server.</p></div></div>
+        <form id="sendForm" class="panel form-grid">
+          <label>From address<input name="from" type="email" placeholder="no-reply@mail.s-d.us.ci"></label>
+          <label>Recipient<input name="to" type="email" required placeholder="recipient@example.com"></label>
+          <label class="full">Subject<input name="subject" required maxlength="200" placeholder="Your email subject"></label>
+          <label class="full">Plain text (optional)<textarea name="text" rows="3" placeholder="Write a plain-text version"></textarea></label>
+          <label class="full">HTML body<textarea name="html" rows="9" placeholder="<h1>Hello!</h1><p>Your email content...</p>"></textarea></label>
+          <div class="full actions"><button class="primary" type="submit">Send email</button><span id="sendMessage" role="status"></span></div>
+        </form>
+      </section>
+      <section id="templatesPage" class="page hidden">
+        <div class="section-head"><div><h3>Email templates</h3><p>Save reusable HTML email layouts.</p></div></div>
+        <form id="templateForm" class="panel form-grid">
+          <label>Template name<input name="name" required maxlength="100" placeholder="Welcome email"></label>
+          <label>Default subject<input name="subject" required maxlength="200" placeholder="Welcome to our service"></label>
+          <label class="full">HTML content<textarea name="html" required rows="8" placeholder="<h1>Welcome, {{name}}!</h1>"></textarea></label>
+          <div class="full"><button class="primary" type="submit">Save template</button><span id="templateMessage" role="status"></span></div>
+        </form>
+        <div id="templateList" class="template-list"></div>
+      </section>
+      <section id="logsPage" class="page hidden">
+        <div class="section-head"><div><h3>Email activity</h3><p>Recent send attempts and Postal responses.</p></div><a class="secondary link-button" href="/api/logs/export" id="exportLink">Export CSV</a></div>
+        <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Sender</th><th>Subject</th><th>Status</th><th>Postal ID / Error</th><th>Date</th></tr></thead><tbody id="logRows"><tr><td colspan="6">No activity yet.</td></tr></tbody></table></div>
+      </section>
+      <footer>© <span id="year"></span> Sandeep Developments · Sandeep Mail</footer>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status"></div>
+</body>
+</html>
