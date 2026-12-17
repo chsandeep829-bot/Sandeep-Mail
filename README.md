@@ -12,6 +12,7 @@ Sandeep Mail is an open-source, self-hosted email dashboard by **Sandeep Develop
 - Private admin sign-in configured through environment variables
 - Dashboard counters and recent activity
 - Send HTML and plain-text email through a Postal server API
+- Track Postal delivery, delay, held, failure and bounce events through a protected webhook endpoint
 - SQLite persistence for send attempts and templates
 - Create, delete and load reusable HTML templates with prompted `{{variable}}` substitution
 - Search and filter email activity with pagination; export up to 5,000 recent records as CSV
@@ -33,6 +34,7 @@ Edit `.env` and set:
 - `ADMIN_EMAIL` and `ADMIN_PASSWORD`: your private admin credentials
 - `POSTAL_BASE_URL`: your HTTPS Postal server URL
 - `POSTAL_API_KEY`: a Postal server API key
+- `POSTAL_WEBHOOK_SECRET`: a random secret of at least 32 characters for the legacy Postal webhook URL
 - `DEFAULT_FROM_EMAIL`: a sender address configured and verified in Postal
 
 Start:
@@ -61,6 +63,20 @@ The API currently supports one recipient per request and accepts `to`, `subject`
 ## Postal integration
 
 The application calls Postal's message endpoint at `/api/v1/send/message` and authenticates using the `X-Server-API-Key` header. The application records whether Postal accepted or rejected the request. **Accepted by Postal does not mean delivered to the recipient's inbox.** Use Postal's own delivery events and logs for final delivery/bounce status.
+
+## Postal delivery webhooks (legacy Postal server)
+
+Set a long random value for `POSTAL_WEBHOOK_SECRET` in `.env` (for example, generate one with `openssl rand -hex 32`). Configure your Postal server's webhook destination as:
+
+```
+https://mail.s-d.us.ci/webhooks/postal/YOUR_POSTAL_WEBHOOK_SECRET
+```
+
+Subscribe that endpoint to the legacy Postal events `MessageSent`, `MessageDelayed`, `MessageDeliveryFailed`, `MessageHeld`, and `MessageBounced`. Postal's legacy delivery payload contains the message's RFC `message_id`, which Sandeep Mail matches to the ID returned by the send API. The dashboard then distinguishes accepted requests from actual delivery events.
+
+The legacy Postal webhook documentation does not describe signed webhook headers. Sandeep Mail therefore requires a high-entropy secret in the HTTPS endpoint path and compares it in constant time. Keep the URL private, do not paste it into public issues or chats, and configure your reverse proxy/access logs not to retain the secret-bearing path. This integration is for the legacy Postal webhook format; it is not the newer Standard Webhooks format.
+
+Existing databases are migrated automatically to add delivery fields. Webhook event hashes prevent identical retries from being applied twice, and event timestamps prevent older delivery updates from overwriting newer states.
 
 ## Domain and deployment notes
 
