@@ -92,6 +92,9 @@ try {
       console.log(`Added ${table}.${column}.`);
     }
   }
+  await client.execute("CREATE INDEX IF NOT EXISTS idx_api_keys_workspace ON api_keys(workspace_id,revoked_at)");
+  await client.execute("CREATE INDEX IF NOT EXISTS idx_mail_logs_workspace_created ON mail_logs(workspace_id,created_at)");
+  await client.execute("CREATE INDEX IF NOT EXISTS idx_domains_workspace ON verified_domains(workspace_id)");
 } finally {
   await client.close();
 }
