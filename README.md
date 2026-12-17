@@ -79,6 +79,16 @@ Push to `main` or manually run **Deploy Sandeep Mail to Cloudflare Workers** fro
 
 The Cloudflare API token needs permission to edit Workers and manage Worker secrets for the selected account. The custom domain `mail.s-d.us.ci` must be in the same Cloudflare account and available for Worker custom-domain routing.
 
+### Transactional emails for customer applications
+
+Every customer workspace can create its own secret API key in the Developer Portal. Store it server-side as `SANDEEP_MAIL_API_KEY`; never put it in browser JavaScript, Android/iOS application bundles, or public source code.
+
+The `POST /api/v1/emails` endpoint supports direct subject/body content and inline reusable templates using `template.subject`, `template.html`, `template.text`, and a `variables` object. Variable values are HTML-escaped in HTML output. A missing variable or invalid variable value is rejected. API keys are limited to 60 requests per minute, and workspace daily quotas still apply.
+
+This supports email delivery for account-created/welcome messages, verification links, password-reset links, OTP/security notifications, order confirmations, receipts and support notifications. **The integrating application must create and validate its own one-time verification/reset/OTP tokens and perform its own account/payment logic.** Sandeep Mail is the delivery service, not an identity provider or payment verifier.
+
+Full examples and response details: [Transactional API documentation](docs/API.md).
+
 ### Sending to one recipient vs multiple recipients
 
 `POST /api/v1/emails` is the transactional send endpoint and currently accepts **one `to` email address per request**. This is a per-request limit, not a one-user account limit: every registered customer/workspace can create its own API key and call this endpoint independently. The sender (`from`) must belong to a domain verified in that same workspace.
