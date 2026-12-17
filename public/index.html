@@ -29,6 +29,7 @@
       <nav>
         <button class="nav-link active" data-page="overview">Overview</button>
         <button class="nav-link" data-page="compose">Compose email</button>
+        <button class="nav-link" data-page="contacts">Contacts</button>
         <button class="nav-link" data-page="templates">Templates</button>
         <button class="nav-link" data-page="logs">Email activity</button>
         <button class="nav-link" data-page="keys">API keys</button>
@@ -60,6 +61,19 @@
           <label class="full">HTML body<textarea name="html" rows="9" placeholder="<h1>Hello!</h1><p>Your email content...</p>"></textarea></label>
           <div class="full actions"><button class="primary" type="submit">Send email</button><span id="sendMessage" role="status"></span></div>
         </form>
+      </section>
+      <section id="contactsPage" class="page hidden">
+        <div class="section-head"><div><h3>Contacts & audience</h3><p>Manage people who explicitly agreed to receive your emails.</p></div></div>
+        <form id="contactForm" class="panel form-grid">
+          <label>Email address<input name="email" type="email" required placeholder="customer@example.com"></label>
+          <label>First name<input name="firstName" maxlength="100" placeholder="First name"></label>
+          <label>Last name<input name="lastName" maxlength="100" placeholder="Last name"></label>
+          <label class="full"><span><input name="consent" type="checkbox" required> This contact has agreed to receive email from us.</span></label>
+          <div class="full"><button class="primary" type="submit">Add contact</button> <span id="contactMessage" role="status"></span></div>
+        </form>
+        <div class="log-filters panel"><label>Search contacts<input id="contactSearch" type="search" placeholder="Search by email or name"></label></div>
+        <div class="table-wrap"><table><thead><tr><th>Email</th><th>Name</th><th>Status</th><th>Added</th><th>Action</th></tr></thead><tbody id="contactRows"><tr><td colspan="5">No contacts yet.</td></tr></tbody></table></div>
+        <p class="muted">Only add contacts who gave permission. Unsubscribed contacts must not be added back without fresh consent.</p>
       </section>
       <section id="templatesPage" class="page hidden">
         <div class="section-head"><div><h3>Email templates</h3><p>Save reusable HTML email layouts.</p></div></div>
