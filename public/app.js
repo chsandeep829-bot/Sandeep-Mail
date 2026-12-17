@@ -56,7 +56,7 @@ async function loadDashboard() {
   $('totalCount').textContent = data.stats.total;
   $('sentCount').textContent = data.stats.sent;
   $('failedCount').textContent = data.stats.failed;
-  $('postalNotice').classList.toggle('hidden', data.postalConfigured);
+  $('postalNotice').classList.toggle('hidden', data.emailProviderConfigured);
   const rows = data.recent.map(row => '<tr><td>' + escapeHtml(row.recipient) + '</td><td>' + escapeHtml(row.subject) + '</td><td>' + statusBadge(row.status) + '</td><td>' + escapeHtml(dateLabel(row.created_at)) + '</td></tr>').join('');
   $('recentRows').innerHTML = rows || '<tr><td colspan="4">No activity yet.</td></tr>';
 }
@@ -128,7 +128,7 @@ $('sendForm').addEventListener('submit', async event => {
   $('sendMessage').textContent = 'Sending…';
   try {
     const result = await api('/api/send', {method:'POST',body:JSON.stringify(Object.fromEntries(form.entries()))});
-    $('sendMessage').textContent = result.message; event.currentTarget.reset(); notify('Postal accepted the email request.'); await loadDashboard();
+    $('sendMessage').textContent = result.message; event.currentTarget.reset(); notify('Brevo accepted the email request.'); await loadDashboard();
   } catch(error) { $('sendMessage').textContent = error.message; }
 });
 $('templateForm').addEventListener('submit', async event => {
