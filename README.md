@@ -15,6 +15,8 @@ Sandeep Mail is an open-source, self-hosted email dashboard by **Sandeep Develop
 - SQLite persistence for send attempts and templates
 - Create and delete reusable HTML templates
 - Export up to 5,000 recent activity records as CSV
+- Create, list and revoke API keys; only SHA-256 hashes are stored
+- Server-side API endpoint at `POST /api/v1/emails` with `X-API-Key` authentication and rate limiting
 - Docker image and Compose configuration
 - Basic request rate limiting, security headers, input limits, and JWT session expiry
 
@@ -40,6 +42,21 @@ docker compose up -d --build
 ```
 
 Open http://localhost:3000. Check health at http://localhost:3000/health.
+
+## API usage
+
+Create an API key from the dashboard's **API keys** section. The full secret is shown only once. Store it in a backend environment variable or secret manager; never put it in browser JavaScript, mobile app bundles, public repositories, or client-side code.
+
+Example request:
+
+```bash
+curl -X POST https://mail.s-d.us.ci/api/v1/emails \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: sm_live_YOUR_SECRET" \
+  -d '{"to":"recipient@example.com","subject":"Hello","html":"<h1>Hello</h1>"}'
+```
+
+The API currently supports one recipient per request and accepts `to`, `subject`, optional `from`, optional `fromName`, and either `html` or `text`. API keys can be revoked from the dashboard. A revoked key stops working immediately.
 
 ## Postal integration
 
