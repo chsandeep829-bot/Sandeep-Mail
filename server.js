@@ -231,6 +231,28 @@ app.delete('/api/templates/:id', auth, (req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/api/logs', auth, (req, res) => {
+  const requestedPage = Number.parseInt(req.query.page, 10) || 1;
+  const requestedLimit = Number.parseInt(req.query.limit, 10) || 20;
+  const limit = Math.min(100, Math.max(1, requestedLimit));
+  const status = ['sent', 'failed'].includes(req.query.status) ? req.query.status : '';
+  const query = cleanText(req.query.q, 120);
+  const clauses = [];
+  const params = [];
+  if (status) { clauses.push('status = ?'); params.push(status); }
+  if (query) {
+    clauses.push("(recipient LIKE ? OR sender LIKE ? OR subject LIKE ? OR postal_message_id LIKE ? OR error LIKE ?)");
+    const term = '%' + query + '%';
+    params.push(term, term, term, term, term);
+  }
+  const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
+  const total = db.prepare('SELECT COUNT(*) AS n FROM mail_logs' + where).get(...params).n;
+  const pages = Math.max(1, Math.ceil(total / limit));
+  const page = Math.min(Math.max(1, requestedPage), pages);
+  const rows = db.prepare('SELECT id,recipient,sender,subject,status,postal_message_id,error,created_at FROM mail_logs' + where + ' ORDER BY id DESC LIMIT ? OFFSET ?').all(...params, limit, (page - 1) * limit);
+  res.json({ rows, pagination: { page, limit, total, pages, hasPrevious: page > 1, hasNext: page < pages } });
+});
+
 app.get('/api/logs/export', auth, (_req, res) => {
   const rows = db.prepare('SELECT id,recipient,sender,subject,status,postal_message_id,error,created_at FROM mail_logs ORDER BY id DESC LIMIT 5000').all();
   const columns = ['id','recipient','sender','subject','status','postal_message_id','error','created_at'];
