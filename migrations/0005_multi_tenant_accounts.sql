@@ -44,6 +44,4 @@ CREATE TABLE IF NOT EXISTS verified_domains (
   UNIQUE(workspace_id,domain),
   FOREIGN KEY(workspace_id) REFERENCES workspaces(id)
 );
-CREATE INDEX IF NOT EXISTS idx_api_keys_workspace ON api_keys(workspace_id,revoked_at);
-CREATE INDEX IF NOT EXISTS idx_mail_logs_workspace_created ON mail_logs(workspace_id,created_at);
 CREATE INDEX IF NOT EXISTS idx_domains_workspace ON verified_domains(workspace_id);
