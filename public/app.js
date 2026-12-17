@@ -1,0 +1,97 @@
+const $ = (id) => document.getElementById(id);
+let token = sessionStorage.getItem('sm_token') || '';
+let toastTimer;
+function notify(message) {
+  const el = $('toast'); el.textContent = message; el.classList.add('show');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
+}
+async function api(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  if (options.body && !(options.body instanceof FormData)) headers['Content-Type'] = 'application/json';
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 401) { logout(); throw new Error('Session expired. Please sign in again.'); }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || 'Request failed.');
+  return data;
+}
+function showApp() {
+  $('loginView').classList.add('hidden'); $('appView').classList.remove('hidden');
+}
+function showLogin() {
+  $('appView').classList.add('hidden'); $('loginView').classList.remove('hidden');
+}
+function logout() { token = ''; sessionStorage.removeItem('sm_token'); showLogin(); }
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+function dateLabel(value) {
+  if (!value) return '—';
+  const d = new Date(value.replace(' ', 'T') + (value.includes('Z') ? '' : 'Z'));
+  return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
+}
+function statusBadge(status) { return '<span class="status ' + (status === 'sent' ? 'sent' : 'failed') + '">' + escapeHtml(status) + '</span>'; }
+function navigate(page) {
+  document.querySelectorAll('.page').forEach(el => el.classList.add('hidden'));
+  $(page + 'Page').classList.remove('hidden');
+  document.querySelectorAll('.nav-link').forEach(el => el.classList.toggle('active', el.dataset.page === page));
+  $('pageTitle').textContent = ({overview:'Overview',compose:'Compose email',templates:'Templates',logs:'Email activity'})[page];
+  if (page === 'logs') loadLogs();
+  if (page === 'templates') loadTemplates();
+}
+async function loadDashboard() {
+  const data = await api('/api/dashboard');
+  $('totalCount').textContent = data.stats.total;
+  $('sentCount').textContent = data.stats.sent;
+  $('failedCount').textContent = data.stats.failed;
+  $('postalNotice').classList.toggle('hidden', data.postalConfigured);
+  const rows = data.recent.map(row => '<tr><td>' + escapeHtml(row.recipient) + '</td><td>' + escapeHtml(row.subject) + '</td><td>' + statusBadge(row.status) + '</td><td>' + escapeHtml(dateLabel(row.created_at)) + '</td></tr>').join('');
+  $('recentRows').innerHTML = rows || '<tr><td colspan="4">No activity yet.</td></tr>';
+}
+async function loadLogs() {
+  const data = await api('/api/dashboard');
+  const rows = data.recent.map(row => '<tr><td>' + escapeHtml(row.recipient) + '</td><td>' + escapeHtml(row.sender) + '</td><td>' + escapeHtml(row.subject) + '</td><td>' + statusBadge(row.status) + '</td><td>' + escapeHtml(row.postal_message_id || row.error || '—') + '</td><td>' + escapeHtml(dateLabel(row.created_at)) + '</td></tr>').join('');
+  $('logRows').innerHTML = rows || '<tr><td colspan="6">No activity yet.</td></tr>';
+}
+async function loadTemplates() {
+  const data = await api('/api/templates');
+  $('templateList').innerHTML = data.templates.map(t => '<article class="template-card"><h4>' + escapeHtml(t.name) + '</h4><p>' + escapeHtml(t.subject) + '</p><button data-delete-template="' + t.id + '">Delete template</button></article>').join('') || '<p class="muted">No templates saved yet.</p>';
+}
+$('loginForm').addEventListener('submit', async event => {
+  event.preventDefault(); $('loginError').textContent = '';
+  const form = new FormData(event.currentTarget);
+  try {
+    const data = await api('/api/auth/login', { method:'POST', body:JSON.stringify({email:form.get('email'),password:form.get('password')}) });
+    token = data.token; sessionStorage.setItem('sm_token', token);
+    $('adminEmail').textContent = data.user.email; showApp(); await loadDashboard();
+  } catch (error) { $('loginError').textContent = error.message; }
+});
+$('logoutBtn').addEventListener('click', logout);
+document.querySelectorAll('.nav-link').forEach(button => button.addEventListener('click', () => navigate(button.dataset.page)));
+document.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.go)));
+$('sendForm').addEventListener('submit', async event => {
+  event.preventDefault(); const form = new FormData(event.currentTarget);
+  $('sendMessage').textContent = 'Sending…';
+  try {
+    const result = await api('/api/send', {method:'POST',body:JSON.stringify(Object.fromEntries(form.entries()))});
+    $('sendMessage').textContent = result.message; event.currentTarget.reset(); notify('Postal accepted the email request.'); await loadDashboard();
+  } catch(error) { $('sendMessage').textContent = error.message; }
+});
+$('templateForm').addEventListener('submit', async event => {
+  event.preventDefault(); const form = new FormData(event.currentTarget);
+  try {
+    await api('/api/templates',{method:'POST',body:JSON.stringify(Object.fromEntries(form.entries()))});
+    event.currentTarget.reset(); $('templateMessage').textContent = 'Template saved.'; await loadTemplates();
+  } catch(error) { $('templateMessage').textContent = error.message; }
+});
+$('templateList').addEventListener('click', async event => {
+  const id = event.target.dataset.deleteTemplate; if (!id) return;
+  try { await api('/api/templates/' + id,{method:'DELETE'}); await loadTemplates(); notify('Template deleted.'); }
+  catch(error) { notify(error.message); }
+});
+$('year').textContent = new Date().getFullYear();
+(async function init() {
+  if (!token) return showLogin();
+  try { const me = await api('/api/auth/me'); $('adminEmail').textContent = me.user.email; showApp(); await loadDashboard(); }
+  catch { showLogin(); }
+})();
