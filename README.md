@@ -2,7 +2,8 @@
 
 Sandeep Mail is an email delivery dashboard and API by **Sandeep Developments**.
 
-- Dashboard: https://mail.s-d.us.ci
+- Admin dashboard: https://mail.s-d.us.ci
+- Customer developer portal: https://mail.s-d.us.ci/portal.html
 - API: https://mail.s-d.us.ci/api
 - Runtime: Cloudflare Workers
 - Database: Turso (libSQL over HTTP)
@@ -41,7 +42,7 @@ The existing SMTP secrets may remain in GitHub, but the Worker uses the Brevo HT
 
 ### Turso setup
 
-Create a Turso database, then add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to GitHub Actions repository secrets. The workflow applies the idempotent SQL migrations for the base schema, reusable templates and audience contacts before deployment.
+Create a Turso database, then add `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to GitHub Actions repository secrets. The workflow applies the idempotent SQL migrations for the base schema, reusable templates, audience contacts, campaigns and multi-tenant accounts before deployment.
 
 To apply the schema manually from a trusted local environment:
 
@@ -63,6 +64,21 @@ A successful Brevo API response means the provider accepted the request; it does
 Push to `main` or manually run **Deploy Sandeep Mail to Cloudflare Workers** from GitHub Actions. The workflow runs tests, applies the Turso schema, writes runtime secrets to the Worker and deploys with Wrangler.
 
 The Cloudflare API token needs permission to edit Workers and manage Worker secrets for the selected account. The custom domain `mail.s-d.us.ci` must be in the same Cloudflare account and available for Worker custom-domain routing.
+
+### Customer workspace API (new)
+
+- `POST /api/v2/auth/register` — create a customer account and workspace; sends an email verification link.
+- `GET /api/v2/auth/verify-email?token=...` — verify the account email.
+- `POST /api/v2/auth/login` — sign in after email verification.
+- `GET /api/v2/me` — current customer and workspace.
+- `GET/POST /api/v2/keys` and `DELETE /api/v2/keys/:id` — workspace-scoped API keys.
+- `GET/POST /api/v2/domains` — add sender domains and obtain a TXT ownership record.
+- `POST /api/v2/domains/:id/verify` — verify the TXT record.
+- `GET /api/v2/dashboard` and `GET /api/v2/logs` — workspace-only usage and email activity.
+
+Customer portal: `https://mail.s-d.us.ci/portal.html`.
+
+The free workspace currently has a conservative 100 accepted-send requests/day limit. Customer API keys can send only from a sender domain verified in that workspace. Ownership verification is separate from Brevo's own sender/domain authentication: customers must also verify/configure their domain with Brevo (or the configured provider) and publish its SPF/DKIM/DMARC records before production sending. The existing admin dashboard and legacy admin API keys remain separate from customer workspaces.
 
 ### Current Worker endpoints
 
