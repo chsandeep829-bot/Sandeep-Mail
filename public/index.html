@@ -30,6 +30,7 @@
         <button class="nav-link active" data-page="overview">Overview</button>
         <button class="nav-link" data-page="compose">Compose email</button>
         <button class="nav-link" data-page="contacts">Contacts</button>
+        <button class="nav-link" data-page="campaigns">Campaigns</button>
         <button class="nav-link" data-page="templates">Templates</button>
         <button class="nav-link" data-page="logs">Email activity</button>
         <button class="nav-link" data-page="keys">API keys</button>
@@ -74,6 +75,19 @@
         <div class="log-filters panel"><label>Search contacts<input id="contactSearch" type="search" placeholder="Search by email or name"></label></div>
         <div class="table-wrap"><table><thead><tr><th>Email</th><th>Name</th><th>Status</th><th>Added</th><th>Action</th></tr></thead><tbody id="contactRows"><tr><td colspan="5">No contacts yet.</td></tr></tbody></table></div>
         <p class="muted">Only add contacts who gave permission. Unsubscribed contacts must not be added back without fresh consent.</p>
+      </section>
+      <section id="campaignsPage" class="page hidden">
+        <div class="section-head"><div><h3>Email campaigns</h3><p>Send to subscribed contacts only. Each campaign includes an unsubscribe link.</p></div></div>
+        <form id="campaignForm" class="panel form-grid">
+          <label>Campaign name<input name="name" required maxlength="100" placeholder="December product update"></label>
+          <label>Email subject<input name="subject" required maxlength="200" placeholder="What's new this month?"></label>
+          <label class="full">HTML content<textarea name="html" required rows="8" placeholder="<h1>Hello {{name}}</h1><p>Your update...</p>"></textarea></label>
+          <p class="full muted">Supported placeholders: {{name}}, {{email}}. Unsubscribe link is added automatically. Current release sends up to 20 subscribed contacts per campaign.</p>
+          <label class="full"><span><input name="confirm" type="checkbox" required> I reviewed this email and confirm these contacts opted in.</span></label>
+          <div class="full"><button class="primary" type="submit">Send campaign</button> <span id="campaignMessage" role="status"></span></div>
+        </form>
+        <div class="section-head"><div><h3>Campaign history</h3></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Subject</th><th>Status</th><th>Recipients</th><th>Accepted</th><th>Failed</th><th>Date</th></tr></thead><tbody id="campaignRows"><tr><td colspan="7">No campaigns yet.</td></tr></tbody></table></div>
       </section>
       <section id="templatesPage" class="page hidden">
         <div class="section-head"><div><h3>Email templates</h3><p>Save reusable HTML email layouts.</p></div></div>
