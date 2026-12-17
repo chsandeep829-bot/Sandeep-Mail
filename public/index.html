@@ -76,7 +76,8 @@
         <div class="section-head"><div><h3>Email activity</h3><p>Recent send attempts and Postal responses.</p></div><a class="secondary link-button" href="/api/logs/export" id="exportLink">Export CSV</a></div>
         <div class="log-filters panel">
           <label>Search<input id="logSearch" type="search" placeholder="Recipient, sender, subject or message ID"></label>
-          <label>Status<select id="logStatus"><option value="">All statuses</option><option value="sent">Accepted by Postal</option><option value="failed">Failed</option></select></label>
+          <label>Request<select id="logStatus"><option value="">All requests</option><option value="sent">Accepted by Postal</option><option value="failed">Request failed</option></select></label>
+          <label>Delivery<select id="logDeliveryStatus"><option value="">All delivery states</option><option value="pending">Awaiting event</option><option value="delivered">Delivered</option><option value="delayed">Delayed</option><option value="bounced">Bounced</option><option value="failed">Delivery failed</option><option value="held">Held</option></select></label>
         </div>
         <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Sender</th><th>Subject</th><th>Request</th><th>Delivery</th><th>Details / Postal ID</th><th>Date</th></tr></thead><tbody id="logRows"><tr><td colspan="7">No activity yet.</td></tr></tbody></table></div>
         <div class="log-pagination"><span id="logPageInfo">Page 1</span><div><button id="logPrev" class="secondary" disabled>Previous</button> <button id="logNext" class="secondary" disabled>Next</button></div></div>
