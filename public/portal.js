@@ -21,8 +21,8 @@ function showAuth(){ $("authPanel").classList.remove("hidden"); $("appPanel").cl
 function showApp(){ $("authPanel").classList.add("hidden"); $("appPanel").classList.remove("hidden"); }
 function esc(v){return String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 async function refresh(){
- const [me,dash,keys,domains,logs]=await Promise.all([
-  api("/api/v2/me"),api("/api/v2/dashboard"),api("/api/v2/keys"),api("/api/v2/domains"),api("/api/v2/logs")
+ const [me,dash,keys,domains,logs,contacts,campaigns]=await Promise.all([
+  api("/api/v2/me"),api("/api/v2/dashboard"),api("/api/v2/keys"),api("/api/v2/domains"),api("/api/v2/logs"),api("/api/v2/contacts"),api("/api/v2/campaigns")
  ]);
  $("workspaceInfo").textContent=me.workspace.name+" · "+me.user.email;
  $("accepted").textContent=dash.stats.accepted||0;
@@ -32,6 +32,8 @@ async function refresh(){
  $("planInfo").textContent="Plan: "+dash.stats.plan+" · Free plan includes "+dash.limits.freeDailyEmails+" accepted sends per day.";
  $("keyList").innerHTML=keys.keys.map(k=>'<div class="item"><b>'+esc(k.name)+'</b><div class="muted">'+esc(k.prefix)+'•••••• · Last used: '+esc(k.last_used_at||"Never")+'</div><button class="secondary" data-revoke="'+k.id+'" style="margin-top:7px">Revoke</button></div>').join("")||'<p class="muted">No API keys yet.</p>';
  $("domainList").innerHTML=domains.domains.map(d=>'<div class="item"><b>'+esc(d.domain)+'</b> '+(d.verified?'<span class="tag">Verified</span>':'<span class="tag" style="background:#4a3520;color:#ffda9a">Pending DNS</span>')+'<div class="muted">TXT host: _sandeep-mail.'+esc(d.domain)+'</div><div class="code">'+esc(d.verification_token)+'</div>'+(d.verified?'':'<button class="secondary" data-verify="'+d.id+'" style="margin-top:8px">Check DNS record</button>')+'</div>').join("")||'<p class="muted">Add a domain to begin verification.</p>';
+ $("contactList").innerHTML=contacts.contacts.map(c=>'<div class="item"><b>'+esc(c.email)+'</b><div class="muted">'+esc(c.first_name||"")+' '+esc(c.last_name||"")+' · '+esc(c.status)+'</div>'+(c.status==="subscribed"?'<button class="secondary" data-unsubscribe-contact="'+c.id+'" style="margin-top:7px">Unsubscribe</button>':'')+'</div>').join("")||'<p class="muted">No contacts yet.</p>';
+ $("campaignList").innerHTML='<h3>Campaign history</h3>'+campaigns.campaigns.map(c=>'<div class="item"><b>'+esc(c.name)+'</b><div class="muted">'+esc(c.subject)+' · '+esc(c.status)+' · '+esc(c.sent_count)+' sent / '+esc(c.failed_count)+' failed of '+esc(c.recipient_count)+'</div></div>').join("")||'<p class="muted">No campaigns yet.</p>';
  $("logs").innerHTML=logs.logs.map(l=>'<div class="item"><b>'+esc(l.subject)+'</b><div class="muted">'+esc(l.recipient)+' · '+esc(l.sender)+' · '+esc(l.status)+' · '+esc(l.created_at)+'</div></div>').join("")||'<p class="muted">No sending activity yet.</p>';
 }
 $("showRegister").onclick=()=>authMode("register");
@@ -66,6 +68,16 @@ $("resetForm").onsubmit=async e=>{
  try{const r=await api("/api/v2/auth/reset-password",{method:"POST",body:JSON.stringify({token:resetToken,password})});$("resetMessage").textContent=r.message;history.replaceState(null,"",location.pathname);$("resetForm").classList.add("hidden");authMode("login");}
  catch(err){$("resetMessage").textContent=err.message;}
 };
+$("contactForm").onsubmit=async e=>{
+ e.preventDefault();const data=Object.fromEntries(new FormData(e.currentTarget).entries());data.consent=data.consent==="on";
+ try{await api("/api/v2/contacts",{method:"POST",body:JSON.stringify(data)});$("contactMessage").textContent="Contact added.";e.currentTarget.reset();await refresh();}
+ catch(err){$("contactMessage").textContent=err.message;}
+};
+$("campaignForm").onsubmit=async e=>{
+ e.preventDefault();const data=Object.fromEntries(new FormData(e.currentTarget).entries());data.confirm=data.confirm==="on";
+ try{const r=await api("/api/v2/campaigns",{method:"POST",body:JSON.stringify(data)});$("campaignMessage").textContent=r.message+" Recipients: "+r.recipientCount+".";e.currentTarget.reset();await refresh();}
+ catch(err){$("campaignMessage").textContent=err.message;}
+};
 $("logout").onclick=()=>{token="";sessionStorage.removeItem("sm_customer_token");showAuth();};
 $("keyForm").onsubmit=async e=>{
  e.preventDefault();const data=Object.fromEntries(new FormData(e.currentTarget).entries());
@@ -81,6 +93,9 @@ $("domainForm").onsubmit=async e=>{
 document.addEventListener("click",async e=>{
  const revoke=e.target.dataset.revoke;
  const verify=e.target.dataset.verify;
+  const unsubscribeContact=e.target.dataset.unsubscribeContact;
+  if(unsubscribeContact){if(!confirm("Unsubscribe this contact from your workspace?"))return;await api("/api/v2/contacts/"+unsubscribeContact,{method:"DELETE"});await refresh();return;}
+
  try{
   if(revoke){if(!confirm("Revoke this API key?"))return;await api("/api/v2/keys/"+revoke,{method:"DELETE"});await refresh();}
   if(verify){const r=await api("/api/v2/domains/"+verify+"/verify",{method:"POST",body:JSON.stringify({})});$("domainMessage").textContent=r.verified?"Domain ownership verified.":"DNS record not found yet.";await refresh();}
