@@ -207,26 +207,57 @@ export default {
         await db.execute({sql:"UPDATE email_verification_tokens SET used_at=CURRENT_TIMESTAMP WHERE id=?",args:[row.id]});
         return new Response("Your email is verified. You can now sign in to Sandeep Mail.",{headers:{"content-type":"text/plain; charset=utf-8"}});
       }
+      if (path === "/api/v2/auth/forgot-password" && method === "POST") {
+        const body=await request.json().catch(()=>({}));
+        const email=clean(body.email,254).toLowerCase();
+        if(validEmail(email)) {
+          const found=await db.execute({sql:"SELECT id,email,email_verified_at FROM users WHERE email=?",args:[email]});
+          const account=found.rows[0];
+          if(account && account.email_verified_at && env.BREVO_API_KEY) {
+            const resetToken=b64url(crypto.getRandomValues(new Uint8Array(32)));
+            await db.execute({sql:"INSERT INTO password_reset_tokens(user_id,token_hash,expires_at) VALUES(?,?,datetime('now','+1 hour'))",args:[account.id,await sha256(resetToken)]});
+            const resetUrl="https://mail.s-d.us.ci/portal.html?reset="+encodeURIComponent(resetToken);
+            try { await sendBrevo(env,{to:email,from:clean(env.SMTP_FROM_EMAIL||"info@s-d.us.ci",254),fromName:clean(env.SMTP_FROM_NAME||"Sandeep Mail",100),subject:"Reset your Sandeep Mail password",html:"<p>We received a request to reset your password.</p><p><a href=\""+resetUrl+"\">Reset password</a></p><p>This link expires in one hour. If you did not request this, ignore this email.</p>",text:"Reset your Sandeep Mail password: "+resetUrl}); }
+            catch(error) { console.error("Password reset email failed",clean(error.message,200)); }
+          }
+        }
+        return json({ok:true,message:"If an eligible account exists, a password reset link will be sent."});
+      }
+      if (path === "/api/v2/auth/reset-password" && method === "POST") {
+        const body=await request.json().catch(()=>({}));
+        const token=clean(body.token,200);
+        const password=typeof body.password==="string"?body.password:"";
+        if(!token || password.length<12 || password.length>128) return json({error:"Provide a valid reset token and a password between 12 and 128 characters."},400);
+        const found=await db.execute({sql:"SELECT id,user_id FROM password_reset_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP",args:[await sha256(token)]});
+        const reset=found.rows[0];
+        if(!reset) return json({error:"This password reset link is invalid or expired."},400);
+        await db.execute({sql:"UPDATE users SET password_hash=?,session_version=session_version+1 WHERE id=?",args:[await hashPassword(password),reset.user_id]});
+        await db.execute({sql:"UPDATE password_reset_tokens SET used_at=CURRENT_TIMESTAMP WHERE user_id=? AND used_at IS NULL",args:[reset.user_id]});
+        return json({ok:true,message:"Password updated. Sign in with your new password."});
+      }
+
       if (path === "/api/v2/auth/login" && method === "POST") {
         const body = await request.json().catch(() => ({}));
         const email = clean(body.email,254).toLowerCase();
         const password = typeof body.password === "string" ? body.password : "";
-        const found = await db.execute({sql:"SELECT u.id,u.email,u.password_hash,u.email_verified_at,w.id workspace_id,w.name workspace_name,m.role FROM users u JOIN workspace_members m ON m.user_id=u.id JOIN workspaces w ON w.id=m.workspace_id WHERE u.email=? AND w.status='active' ORDER BY w.id LIMIT 1",args:[email]});
+        const found = await db.execute({sql:"SELECT u.id,u.email,u.password_hash,u.email_verified_at,u.session_version,w.id workspace_id,w.name workspace_name,m.role FROM users u JOIN workspace_members m ON m.user_id=u.id JOIN workspaces w ON w.id=m.workspace_id WHERE u.email=? AND w.status='active' ORDER BY w.id LIMIT 1",args:[email]});
         const account = found.rows[0];
         if (!account || !await verifyPassword(password,account.password_hash)) return json({error:"Invalid email or password."},401);
         if (!account.email_verified_at) return json({error:"Verify your email address before signing in."},403);
         const now = Math.floor(Date.now()/1000);
-        const token = await signToken({iss:"sandeep-mail-customer",userId:Number(account.id),workspaceId:Number(account.workspace_id),email:account.email,role:account.role,iat:now,exp:now+28800},env.JWT_SECRET);
+        const token = await signToken({iss:"sandeep-mail-customer",userId:Number(account.id),workspaceId:Number(account.workspace_id),email:account.email,role:account.role,sessionVersion:Number(account.session_version||0),iat:now,exp:now+28800},env.JWT_SECRET);
         return json({token,user:{id:Number(account.id),email:account.email},workspace:{id:Number(account.workspace_id),name:account.workspace_name},expiresIn:28800});
       }
 
       const isPublicSend = path === "/api/v1/emails" && method === "POST";
-      const isPublicV2Auth = path === "/api/v2/auth/register" || path === "/api/v2/auth/login" || path === "/api/v2/auth/verify-email";
+      const isPublicV2Auth = path === "/api/v2/auth/register" || path === "/api/v2/auth/login" || path === "/api/v2/auth/verify-email" || path === "/api/v2/auth/forgot-password" || path === "/api/v2/auth/reset-password";
       let user = null;
       let workspaceUser = null;
       if (path.startsWith("/api/v2/") && !isPublicV2Auth) {
         workspaceUser = await requireWorkspaceSession(request,env);
         if (!workspaceUser) return json({error:"Customer authentication required."},401);
+        const sessionState = await db.execute({sql:"SELECT session_version FROM users WHERE id=?",args:[workspaceUser.userId]});
+        if (!sessionState.rows[0] || Number(sessionState.rows[0].session_version||0)!==Number(workspaceUser.sessionVersion||0)) return json({error:"Session expired. Please sign in again."},401);
       } else if (!isPublicSend && !isPublicV2Auth) {
         user = await requireAdmin(request, env);
         if (!user && !(path.startsWith("/webhooks/") && method === "POST")) return json({ error: "Authentication required." }, 401);
