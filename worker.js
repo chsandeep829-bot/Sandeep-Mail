@@ -127,6 +127,7 @@ async function processEmailJobs(env) {
         const messageId = await sendBrevo(env,{to:job.recipient,from:job.sender,fromName:job.from_name,subject:job.subject,html:job.html||"",text:job.text||""});
         await db.execute({sql:"UPDATE email_jobs SET status='sent',provider_message_id=?,locked_at=NULL,updated_at=CURRENT_TIMESTAMP,last_error=NULL WHERE id=?",args:[messageId||null,job.id]});
         await db.execute({sql:"UPDATE mail_logs SET status='sent',postal_message_id=?,delivery_status='pending',error=NULL WHERE id=?",args:[messageId||null,job.mail_log_id]});
+        if (job.campaign_id) await db.execute({sql:"UPDATE workspace_campaigns SET sent_count=sent_count+1,status=CASE WHEN sent_count+failed_count+1>=recipient_count THEN CASE WHEN failed_count=0 THEN 'completed' ELSE 'partial' END ELSE 'sending' END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND workspace_id=?",args:[job.campaign_id,job.workspace_id]});
       } catch (error) {
         const message = clean(error?.message || "Provider send failed.",500);
         if (attempt < 3) {
@@ -136,6 +137,7 @@ async function processEmailJobs(env) {
         } else {
           await db.execute({sql:"UPDATE email_jobs SET status='failed',last_error=?,locked_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",args:[message,job.id]});
           await db.execute({sql:"UPDATE mail_logs SET status='failed',delivery_status='failed',error=? WHERE id=?",args:[message,job.mail_log_id]});
+          if (job.campaign_id) await db.execute({sql:"UPDATE workspace_campaigns SET failed_count=failed_count+1,status=CASE WHEN sent_count+failed_count+1>=recipient_count THEN CASE WHEN sent_count=0 THEN 'failed' ELSE 'partial' END ELSE 'sending' END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND workspace_id=?",args:[job.campaign_id,job.workspace_id]});
         }
       }
     }
@@ -285,7 +287,7 @@ export default {
       }
 
       const isPublicSend = path === "/api/v1/emails" && method === "POST";
-      const isPublicV2Auth = path === "/api/v2/auth/register" || path === "/api/v2/auth/login" || path === "/api/v2/auth/verify-email" || path === "/api/v2/auth/resend-verification" || path === "/api/v2/auth/forgot-password" || path === "/api/v2/auth/reset-password";
+      const isPublicV2Auth = path === "/api/v2/auth/register" || path === "/api/v2/auth/login" || path === "/api/v2/auth/verify-email" || path === "/api/v2/auth/resend-verification" || path === "/api/v2/auth/forgot-password" || path === "/api/v2/auth/reset-password" || path === "/api/v2/unsubscribe";
       let user = null;
       let workspaceUser = null;
       if (path.startsWith("/api/v2/") && !isPublicV2Auth) {
@@ -369,6 +371,77 @@ export default {
         await db.execute({sql:"UPDATE verified_domains SET verified_at=COALESCE(verified_at,CURRENT_TIMESTAMP) WHERE id=? AND workspace_id=?",args:[domain.id,workspaceUser.workspaceId]});
         return json({verified:true,domain:domain.domain});
       }
+      if(path==="/api/v2/unsubscribe" && method==="GET") {
+        const id=Number(url.searchParams.get("id"));
+        const token=clean(url.searchParams.get("token"),200);
+        if(!Number.isSafeInteger(id)||id<1||!await verifyUnsubscribe(id,token,env.JWT_SECRET||"")) return new Response("Invalid unsubscribe link.",{status:400,headers:{"content-type":"text/plain; charset=utf-8"}});
+        const result=await db.execute({sql:"UPDATE workspace_contacts SET status='unsubscribed',unsubscribed_at=CURRENT_TIMESTAMP WHERE id=? AND status='subscribed'",args:[id]});
+        return new Response(result.rowsAffected?"You have been unsubscribed.":"This email address is already unsubscribed.",{headers:{"content-type":"text/plain; charset=utf-8"}});
+      }
+      if(path==="/api/v2/contacts" && method==="GET") {
+        const q=clean(url.searchParams.get("q"),120);
+        const rows=q
+          ? await db.execute({sql:"SELECT id,email,first_name,last_name,status,consent_at,created_at FROM workspace_contacts WHERE workspace_id=? AND (email LIKE ? OR first_name LIKE ? OR last_name LIKE ?) ORDER BY id DESC LIMIT 500",args:[workspaceUser.workspaceId,"%"+q+"%","%"+q+"%","%"+q+"%"]})
+          : await db.execute({sql:"SELECT id,email,first_name,last_name,status,consent_at,created_at FROM workspace_contacts WHERE workspace_id=? ORDER BY id DESC LIMIT 500",args:[workspaceUser.workspaceId]});
+        return json({contacts:rows.rows});
+      }
+      if(path==="/api/v2/contacts" && method==="POST") {
+        const body=await request.json().catch(()=>({}));
+        const email=clean(body.email,254).toLowerCase();
+        const firstName=clean(body.firstName,100),lastName=clean(body.lastName,100);
+        if(!validEmail(email)) return json({error:"Provide a valid contact email address."},400);
+        if(body.consent!==true) return json({error:"Confirm that this contact agreed to receive email from your workspace."},400);
+        try {
+          const result=await db.execute({sql:"INSERT INTO workspace_contacts(workspace_id,email,first_name,last_name,status,consent_at) VALUES(?,?,?,?,'subscribed',CURRENT_TIMESTAMP)",args:[workspaceUser.workspaceId,email,firstName,lastName]});
+          return json({id:Number(result.lastInsertRowid),email,firstName,lastName,status:"subscribed"},201);
+        } catch(error) {
+          if(/unique/i.test(error.message||"")) return json({error:"This contact already exists in your workspace."},409);
+          throw error;
+        }
+      }
+      const workspaceContactDelete=path.match(/^\/api\/v2\/contacts\/(\d+)$/);
+      if(workspaceContactDelete && method==="DELETE") {
+        const result=await db.execute({sql:"UPDATE workspace_contacts SET status='unsubscribed',unsubscribed_at=CURRENT_TIMESTAMP WHERE id=? AND workspace_id=? AND status='subscribed'",args:[Number(workspaceContactDelete[1]),workspaceUser.workspaceId]});
+        if(!result.rowsAffected) return json({error:"Subscribed contact not found."},404);
+        return json({ok:true,message:"Contact unsubscribed."});
+      }
+      if(path==="/api/v2/campaigns" && method==="GET") {
+        const rows=await db.execute({sql:"SELECT id,name,subject,status,recipient_count,sent_count,failed_count,created_at,updated_at FROM workspace_campaigns WHERE workspace_id=? ORDER BY id DESC LIMIT 100",args:[workspaceUser.workspaceId]});
+        return json({campaigns:rows.rows});
+      }
+      if(path==="/api/v2/campaigns" && method==="POST") {
+        const body=await request.json().catch(()=>({}));
+        const name=clean(body.name,100),subject=clean(body.subject,200);
+        const htmlTemplate=typeof body.html==="string"?body.html.slice(0,100000):"";
+        const from=clean(body.from,254),fromName=clean(body.fromName||"Sandeep Mail",100);
+        if(!name||!subject||!htmlTemplate||!validEmail(from)) return json({error:"Campaign name, subject, HTML and a valid sender address are required."},400);
+        if(body.confirm!==true) return json({error:"Review the campaign and confirm before queueing it."},400);
+        if(!env.BREVO_API_KEY||!env.JWT_SECRET) return json({error:"Email delivery or unsubscribe signing is not configured."},503);
+        const senderDomain=fromDomain(from);
+        const verified=await db.execute({sql:"SELECT id FROM verified_domains WHERE workspace_id=? AND domain=? AND verified_at IS NOT NULL",args:[workspaceUser.workspaceId,senderDomain]});
+        if(!verified.rows.length) return json({error:"Verify this sender domain in your workspace before sending."},403);
+        const audience=await db.execute({sql:"SELECT id,email,first_name,last_name FROM workspace_contacts WHERE workspace_id=? AND status='subscribed' ORDER BY id ASC LIMIT 1001",args:[workspaceUser.workspaceId]});
+        if(!audience.rows.length) return json({error:"Add subscribed contacts before creating a campaign."},400);
+        if(audience.rows.length>1000) return json({error:"Campaigns are limited to 1,000 contacts per request."},413);
+        const plan=await db.execute({sql:"SELECT plan FROM workspaces WHERE id=? AND status='active'",args:[workspaceUser.workspaceId]});
+        if(!plan.rows.length) return json({error:"Workspace is not active."},403);
+        const dailyLimit=plan.rows[0].plan==="free"?100:1000;
+        const daily=await db.execute({sql:"SELECT COUNT(*) n FROM mail_logs WHERE workspace_id=? AND status IN ('sent','queued') AND created_at>=datetime('now','start of day')",args:[workspaceUser.workspaceId]});
+        if(Number(daily.rows[0]?.n||0)+audience.rows.length>dailyLimit) return json({error:"This campaign exceeds your remaining daily sending quota."},429);
+        if(!await consumeRateLimit(db,"campaign:"+workspaceUser.workspaceId,5,86400)) return json({error:"Campaign creation limit reached for today."},429);
+        const created=await db.execute({sql:"INSERT INTO workspace_campaigns(workspace_id,name,subject,status,recipient_count) VALUES(?,?,?,'queued',?)",args:[workspaceUser.workspaceId,name,subject,audience.rows.length]});
+        const campaignId=Number(created.lastInsertRowid);
+        for(const contact of audience.rows) {
+          const unsubscribeUrl="https://mail.s-d.us.ci/api/v2/unsubscribe?id="+contact.id+"&token="+await signUnsubscribe(Number(contact.id),env.JWT_SECRET);
+          const values={name:[contact.first_name,contact.last_name].filter(Boolean).join(" ")||contact.email,email:contact.email,unsubscribe_url:unsubscribeUrl};
+          const render=value=>value.replace(/{{\s*(name|email|unsubscribe_url)\s*}}/g,(_match,key)=>String(values[key]).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch])));
+          const html=render(htmlTemplate)+'<hr><p style="font-size:12px;color:#667085">You received this email because you agreed to receive updates. <a href="'+unsubscribeUrl+'">Unsubscribe</a></p>';
+          const log=await db.execute({sql:"INSERT INTO mail_logs(recipient,sender,subject,status,delivery_status,workspace_id) VALUES(?,?,?,'queued','pending',?)",args:[contact.email,from,subject,workspaceUser.workspaceId]});
+          await db.execute({sql:"INSERT INTO email_jobs(workspace_id,api_key_id,mail_log_id,campaign_id,recipient,sender,from_name,subject,html,text) VALUES(?,?,?,?,?,?,?,?,?,?)",args:[workspaceUser.workspaceId,null,Number(log.lastInsertRowid),campaignId,contact.email,from,fromName,subject,html,"To unsubscribe: "+unsubscribeUrl]});
+        }
+        return json({ok:true,campaignId,status:"queued",recipientCount:audience.rows.length,message:"Campaign queued. Delivery will run in the background."},202);
+      }
+
       if(path==="/api/v2/logs" && method==="GET") {
         const rows=await db.execute({sql:"SELECT id,recipient,sender,subject,status,delivery_status,postal_message_id,error,created_at FROM mail_logs WHERE workspace_id=? ORDER BY id DESC LIMIT 100",args:[workspaceUser.workspaceId]});
         return json({logs:rows.rows});
