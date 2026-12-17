@@ -609,9 +609,9 @@ export default {
         let subject = clean((template && template.subject) || body.subject,200);
         let html = typeof (template && template.html) === "string" ? template.html.slice(0,200000) : (typeof body.html === "string" ? body.html.slice(0,200000) : "");
         let text = typeof (template && template.text) === "string" ? template.text.slice(0,100000) : (typeof body.text === "string" ? body.text.slice(0,100000) : "");
-        if (body.variables !== undefined) {
+        if (body.variables !== undefined || template) {
           try {
-            const rendered = renderEmailContent({ subject, html, text, variables: body.variables });
+            const rendered = renderEmailContent({ subject, html, text, variables: body.variables || {} });
             subject = clean(rendered.subject,200);
             html = rendered.html;
             text = rendered.text;
