@@ -72,7 +72,10 @@ The Cloudflare API token needs permission to edit Workers and manage Worker secr
 - `POST /api/v2/auth/register` — create a customer account and workspace; sends an email verification link.
 - `GET /api/v2/auth/verify-email?token=...` — verify the account email.
 - `POST /api/v2/auth/login` — sign in after email verification.
+- `POST /api/v2/auth/resend-verification` — send a fresh email-verification link.
 - `POST /api/v2/auth/forgot-password` and `POST /api/v2/auth/reset-password` — one-time password recovery links.
+
+Customer registration, login, verification, resend and password recovery endpoints have persistent IP-based rate limits stored in Turso.
 - `GET /api/v2/me` — current customer and workspace.
 - `GET/POST /api/v2/keys` and `DELETE /api/v2/keys/:id` — workspace-scoped API keys.
 - `GET/POST /api/v2/domains` — add sender domains and obtain a TXT ownership record.
