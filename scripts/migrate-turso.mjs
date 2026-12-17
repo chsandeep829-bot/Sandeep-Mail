@@ -9,7 +9,7 @@ if (!url || !authToken) {
 }
 const client = createClient({ url, authToken });
 try {
-  for (const file of ["0001_initial.sql", "0002_seed_email_templates.sql"]) {
+  for (const file of ["0001_initial.sql", "0002_seed_email_templates.sql", "0003_contacts.sql"]) {
     const migration = await readFile(new URL("../migrations/" + file, import.meta.url), "utf8");
     const statements = migration.split(";").map(s => s.trim()).filter(Boolean);
     for (const sql of statements) await client.execute(sql);
