@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1220"><title>Sandeep Mail API Docs</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#e8eef9;font:16px/1.65 system-ui,-apple-system,Segoe UI,sans-serif}.wrap{max-width:920px;margin:auto;padding:28px 18px 70px}a{color:#77d5ff}h1,h2,h3{line-height:1.2}h1{font-size:36px}h2{margin-top:38px;border-bottom:1px solid #26354d;padding-bottom:10px}p,li{color:#bdc9dc}.panel{background:#121e31;border:1px solid #2b3c56;border-radius:14px;padding:18px;margin:18px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#060b14;border:1px solid #26354d;border-radius:10px;padding:16px;color:#b9e9ff;overflow:auto}code{font-family:ui-monospace,SFMono-Regular,monospace;color:#b9e9ff}.pill{display:inline-block;padding:3px 9px;border-radius:20px;background:#173c37;color:#8cf0cb;font-size:12px}.warn{border-left:3px solid #e5b65c;padding-left:14px}.top{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
+</style></head><body><main class="wrap">
+<div class="top"><a href="/portal.html">← Customer Developer Portal</a><span class="pill">Transactional API</span></div>
+<h1>Sandeep Mail API</h1><p>Send account verification, password-reset, OTP, welcome, order and application notification emails from your backend.</p>
+<div class="panel"><b>Base URL</b><p><code>https://mail.s-d.us.ci</code></p><b>Endpoint</b><p><code>POST /api/v1/emails</code></p><b>Authentication</b><p><code>X-API-Key: sm_live_...</code></p></div>
+<h2>1. Create your workspace secret</h2><ol><li>Register and verify your account in the <a href="/portal.html">Developer Portal</a>.</li><li>Add a sender domain and publish the TXT ownership record.</li><li>Complete SPF/DKIM setup with Brevo for that domain.</li><li>Create an API key in the portal and copy it immediately.</li><li>Save it in your backend environment as <code>SANDEEP_MAIL_API_KEY</code>.</li></ol>
+<p class="warn">Never put this key in frontend JavaScript, a mobile app, or a public repository. The key is scoped to the workspace that created it.</p>
+<h2>2. Send a welcome / account-created email</h2>
+<pre><code>const response = await fetch("https://mail.s-d.us.ci/api/v1/emails", {
+  method: "POST",
+  headers: {
+    "Content-Type": "application/json",
+    "X-API-Key": process.env.SANDEEP_MAIL_API_KEY
+  },
+  body: JSON.stringify({
+    from: "accounts@your-verified-domain.com",
+    to: user.email,
+    subject: "Welcome to Example",
+    html: "&lt;h1&gt;Welcome {{name}}&lt;/h1&gt;&lt;p&gt;Your account is ready.&lt;/p&gt;",
+    variables: { name: user.name }
+  })
+});
+const result = await response.json();
+if (!response.ok) throw new Error(result.error || "Email send failed");</code></pre>
+<h2>3. Send a password-reset email using variables</h2>
+<pre><code>{
+  "from": "accounts@your-verified-domain.com",
+  "to": "customer@example.com",
+  "template": {
+    "subject": "Reset your password",
+    "html": "&lt;p&gt;Hello {{name}}&lt;/p&gt;&lt;p&gt;&lt;a href=\"{{reset_url}}\"&gt;Reset password&lt;/a&gt;&lt;/p&gt;",
+    "text": "Reset your password: {{reset_url}}"
+  },
+  "variables": {
+    "name": "Alex",
+    "reset_url": "https://your-app.example/reset?token=ONE_TIME_TOKEN"
+  }
+}</code></pre>
+<p>Variable values are HTML-escaped in HTML content. Missing variables, unsupported values and subject line breaks are rejected. You can also use <code>{{otp}}</code>, <code>{{verification_url}}</code>, <code>{{order_id}}</code>, <code>{{amount}}</code> or any other variable name you provide.</p>
+<h2>4. Important: your application owns authentication</h2>
+<p>Sandeep Mail is the email delivery service. Your application must create, expire, store and validate its own short-lived, single-use verification, password-reset and OTP tokens. Sandeep Mail does not create your users, authenticate them, change their passwords, or verify payments. Never email passwords or long-lived session tokens.</p>
+<h2>5. Request rules and responses</h2><ul><li><code>from</code> must use a sender domain verified in this workspace.</li><li><code>to</code> is one recipient per API request.</li><li>Provide <code>subject</code> and either <code>html</code> or <code>text</code>, or a <code>template</code> object with subject/body.</li><li>Use up to 30 template variables; each value must be a string, number or boolean, max 5,000 characters.</li><li>Per-key limit: 60 requests per minute. Workspace daily quotas also apply.</li><li>HTTP <code>202</code> means queued, not confirmed inbox delivery.</li></ul>
+<div class="panel"><b>Response example</b><pre><code>{"ok":true,"status":"queued","message":"Email accepted and queued for delivery.","jobId":123}</code></pre></div>
+<h2>6. Common use cases</h2><ul><li>Account registration and email verification</li><li>Password reset and one-time passcodes</li><li>New-device login alerts and security notifications</li><li>Welcome and onboarding emails</li><li>Order confirmation and payment receipt</li><li>Subscription updates and support ticket notifications</li></ul>
+<p>Use transactional email only for messages users expect. For marketing campaigns, collect consent and use the workspace campaign tools with unsubscribe links.</p>
+<footer><p><a href="/portal.html">Back to Developer Portal</a> · <a href="/">Sandeep Mail</a></p></footer>
+</main></body></html>
