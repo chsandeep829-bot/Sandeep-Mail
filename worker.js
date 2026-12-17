@@ -105,6 +105,7 @@ async function sendBrevo(env, { to, from, fromName, subject, html, text }) {
 async function processEmailJobs(env) {
   const db = dbFor(env);
   try {
+    await db.execute("UPDATE email_jobs SET status='retry',next_attempt_at=CURRENT_TIMESTAMP,locked_at=NULL,updated_at=CURRENT_TIMESTAMP WHERE status='processing' AND locked_at<datetime('now','-10 minutes')");
     const ready = await db.execute("SELECT * FROM email_jobs WHERE status IN ('queued','retry') AND next_attempt_at<=CURRENT_TIMESTAMP ORDER BY id ASC LIMIT 10");
     for (const job of ready.rows) {
       const claimed = await db.execute({sql:"UPDATE email_jobs SET status='processing',attempts=attempts+1,locked_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status IN ('queued','retry')",args:[job.id]});
