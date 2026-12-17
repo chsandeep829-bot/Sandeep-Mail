@@ -174,14 +174,29 @@ export default {
     try { db = dbFor(env); } catch (e) { return json({ error: e.message }, 503); }
     try {
       if (path === "/api/auth/login" && method === "POST") {
+        if (!await consumeRateLimit(db,await authRateLimitKey(request,env,"shared-login"),10,900)) return json({error:"Too many attempts. Please wait before trying again."},429);
         const body = await request.json().catch(() => ({}));
         const email = clean(body.email, 254).toLowerCase();
         const password = typeof body.password === "string" ? body.password : "";
         const expectedEmail = clean(env.ADMIN_EMAIL, 254).toLowerCase();
-        if (!expectedEmail || !env.ADMIN_PASSWORD || !env.JWT_SECRET || env.JWT_SECRET.length < 32) return json({ error: "Admin runtime secrets are not configured." }, 503);
-        if (email !== expectedEmail || password !== env.ADMIN_PASSWORD) return json({ error: "Invalid email or password." }, 401);
-        const token = await signToken({ email: expectedEmail, iat: Math.floor(Date.now()/1000), exp: Math.floor(Date.now()/1000)+28800, iss: "sandeep-mail" }, env.JWT_SECRET);
-        return json({ token, user: { email: expectedEmail }, expiresIn: 28800 });
+        if (!email || !password || !env.JWT_SECRET || env.JWT_SECRET.length < 32) return json({ error: "Enter your email and password." }, 400);
+
+        // The configured admin identity is checked first and never falls back to a customer account.
+        if (email === expectedEmail) {
+          if (!env.ADMIN_PASSWORD) return json({ error: "Admin sign-in is temporarily unavailable." }, 503);
+          if (password !== env.ADMIN_PASSWORD) return json({ error: "Invalid email or password." }, 401);
+          const now = Math.floor(Date.now()/1000);
+          const token = await signToken({ email: expectedEmail, role: "admin", iat: now, exp: now+28800, iss: "sandeep-mail" }, env.JWT_SECRET);
+          return json({ token, role: "admin", user: { email: expectedEmail }, expiresIn: 28800 });
+        }
+
+        const found = await db.execute({sql:"SELECT u.id,u.email,u.password_hash,u.email_verified_at,u.session_version,w.id workspace_id,w.name workspace_name,m.role FROM users u JOIN workspace_members m ON m.user_id=u.id JOIN workspaces w ON w.id=m.workspace_id WHERE u.email=? AND w.status='active' ORDER BY w.id LIMIT 1",args:[email]});
+        const account = found.rows[0];
+        if (!account || !await verifyPassword(password,account.password_hash)) return json({error:"Invalid email or password."},401);
+        if (!account.email_verified_at) return json({error:"Verify your email address before signing in."},403);
+        const now = Math.floor(Date.now()/1000);
+        const token = await signToken({iss:"sandeep-mail-customer",userId:Number(account.id),workspaceId:Number(account.workspace_id),email:account.email,role:account.role,sessionVersion:Number(account.session_version||0),iat:now,exp:now+28800},env.JWT_SECRET);
+        return json({token,role:"customer",user:{id:Number(account.id),email:account.email},workspace:{id:Number(account.workspace_id),name:account.workspace_name},expiresIn:28800});
       }
 
       if (path === "/api/v2/auth/register" && method === "POST") {
