@@ -127,6 +127,27 @@ export default {
         return json({ stats: { total: Number(c.total||0), sent: Number(c.sent||0), failed: Number(c.failed||0), delivered: Number(c.delivered||0), bounced: Number(c.bounced||0) }, recent: recent.rows, postalConfigured: false, emailProviderConfigured: Boolean(env.BREVO_API_KEY) });
       }
 
+      if (path === "/api/email/test" && method === "POST") {
+        const body = await request.json().catch(() => ({}));
+        const to = clean(body.to, 254);
+        if (body.confirm !== true) return json({ error: "Explicit confirmation is required. Set confirm=true to send one test message." }, 400);
+        if (!validEmail(to)) return json({ error: "Provide a valid test recipient email address." }, 400);
+        try {
+          const messageId = await sendBrevo(env, {
+            to, from: clean(env.SMTP_FROM_EMAIL || "info@s-d.us.ci", 254),
+            fromName: clean(env.SMTP_FROM_NAME || "Sandeep Mail", 100),
+            subject: "Sandeep Mail delivery test",
+            html: "<p>This is a test message sent from Sandeep Mail.</p>",
+            text: "This is a test message sent from Sandeep Mail."
+          });
+          await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,postal_message_id,delivery_status) VALUES (?,?,?,'sent',?,'pending')", args: [to, clean(env.SMTP_FROM_EMAIL || "info@s-d.us.ci",254), "Sandeep Mail delivery test", messageId || null] });
+          return json({ ok: true, message: "Brevo accepted the test email. Check the recipient inbox and spam folder; acceptance does not guarantee delivery.", messageId });
+        } catch (e) {
+          await db.execute({ sql: "INSERT INTO mail_logs (recipient,sender,subject,status,error,delivery_status) VALUES (?,?,?,'failed',?,'failed')", args: [to, clean(env.SMTP_FROM_EMAIL || "info@s-d.us.ci",254), "Sandeep Mail delivery test", clean(e.message,500)] });
+          return json({ error: clean(e.message,500) }, 502);
+        }
+      }
+
       if ((path === "/api/send" && method === "POST") || isPublicSend) {
         if (isPublicSend) {
           const raw = request.headers.get("x-api-key") || "";
