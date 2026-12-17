@@ -15,7 +15,7 @@
       <div class="brand-mark">S</div>
       <p class="eyebrow">SANDEEP DEVELOPMENTS</p>
       <h1>Sandeep Mail</h1>
-      <p class="muted">Your self-hosted email workspace.</p>
+      <p class="muted">Your email delivery workspace.</p>
       <label>Email address<input name="email" type="email" autocomplete="username" required placeholder="admin@example.com"></label>
       <label>Password<input name="password" type="password" autocomplete="current-password" required placeholder="Your admin password"></label>
       <button class="primary" type="submit">Sign in</button>
@@ -39,10 +39,10 @@
       <header class="topbar"><div><p class="eyebrow">EMAIL PLATFORM</p><h2 id="pageTitle">Overview</h2></div><span id="adminEmail" class="admin-pill"></span></header>
       <section id="overviewPage" class="page">
         <div class="welcome"><div><p class="eyebrow light">SANDEEP DEVELOPMENTS</p><h1>Email delivery, in one place.</h1><p>Manage sending, reusable templates and delivery activity.</p></div><div class="welcome-icon">✉</div></div>
-        <div id="postalNotice" class="notice hidden">Postal is not configured yet. Add your Postal URL and server API key to the environment settings.</div>
+        <div id="postalNotice" class="notice hidden">Brevo is not configured yet. Add the BREVO_API_KEY Worker secret.</div>
         <div class="stats">
           <article class="stat"><span>Total requests</span><strong id="totalCount">0</strong><small>Recorded by this workspace</small></article>
-          <article class="stat"><span>Accepted by Postal</span><strong id="sentCount">0</strong><small>Waiting for delivery event</small></article>
+          <article class="stat"><span>Accepted by provider</span><strong id="sentCount">0</strong><small>Waiting for delivery event</small></article>
           <article class="stat"><span>Delivered</span><strong id="deliveredCount">0</strong><small>Recipient server accepted</small></article>
           <article class="stat"><span>Bounced</span><strong id="bouncedCount">0</strong><small>Review invalid addresses</small></article>
           <article class="stat"><span>Failed requests</span><strong id="failedCount">0</strong><small>Review the activity log</small></article>
@@ -51,9 +51,9 @@
         <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Subject</th><th>Request</th><th>Delivery</th><th>Date</th></tr></thead><tbody id="recentRows"><tr><td colspan="5">No activity yet.</td></tr></tbody></table></div>
       </section>
       <section id="composePage" class="page hidden">
-        <div class="section-head"><div><h3>Compose email</h3><p>Send through your configured Postal server.</p></div></div>
+        <div class="section-head"><div><h3>Compose email</h3><p>Send through your verified Sandeep Mail sender domain.</p></div></div>
         <form id="sendForm" class="panel form-grid">
-          <label>From address<input name="from" type="email" placeholder="no-reply@mail.s-d.us.ci"></label>
+          <label>From address<input name="from" type="email" placeholder="info@s-d.us.ci"></label>
           <label>Recipient<input name="to" type="email" required placeholder="recipient@example.com"></label>
           <label class="full">Subject<input name="subject" required maxlength="200" placeholder="Your email subject"></label>
           <label class="full">Plain text (optional)<textarea name="text" rows="3" placeholder="Write a plain-text version"></textarea></label>
@@ -79,7 +79,7 @@
           <label>Request<select id="logStatus"><option value="">All requests</option><option value="sent">Accepted by Postal</option><option value="failed">Request failed</option></select></label>
           <label>Delivery<select id="logDeliveryStatus"><option value="">All delivery states</option><option value="pending">Awaiting event</option><option value="delivered">Delivered</option><option value="delayed">Delayed</option><option value="bounced">Bounced</option><option value="failed">Delivery failed</option><option value="held">Held</option></select></label>
         </div>
-        <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Sender</th><th>Subject</th><th>Request</th><th>Delivery</th><th>Details / Postal ID</th><th>Date</th></tr></thead><tbody id="logRows"><tr><td colspan="7">No activity yet.</td></tr></tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Recipient</th><th>Sender</th><th>Subject</th><th>Request</th><th>Delivery</th><th>Details / Provider message ID</th><th>Date</th></tr></thead><tbody id="logRows"><tr><td colspan="7">No activity yet.</td></tr></tbody></table></div>
         <div class="log-pagination"><span id="logPageInfo">Page 1</span><div><button id="logPrev" class="secondary" disabled>Previous</button> <button id="logNext" class="secondary" disabled>Next</button></div></div>
       </section>
       <section id="keysPage" class="page hidden">
@@ -98,7 +98,7 @@
   -H "Content-Type: application/json" \
   -H "X-API-Key: sm_live_YOUR_SECRET" \
   -d '{"to":"recipient@example.com","subject":"Hello","html":"&lt;h1&gt;Hello&lt;/h1&gt;"}'</code></pre>
-          <p class="muted">A successful response means Postal accepted the request, not confirmed inbox delivery.</p>
+          <p class="muted">A successful response means The provider accepted the request, not confirmed inbox delivery.</p>
         </div>
       </section>
       <footer>© <span id="year"></span> Sandeep Developments · Sandeep Mail</footer>
