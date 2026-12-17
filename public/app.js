@@ -46,9 +46,10 @@ function navigate(page) {
   document.querySelectorAll('.page').forEach(el => el.classList.add('hidden'));
   $(page + 'Page').classList.remove('hidden');
   document.querySelectorAll('.nav-link').forEach(el => el.classList.toggle('active', el.dataset.page === page));
-  $('pageTitle').textContent = ({overview:'Overview',compose:'Compose email',contacts:'Contacts',templates:'Templates',logs:'Email activity',keys:'API keys'})[page];
+  $('pageTitle').textContent = ({overview:'Overview',compose:'Compose email',contacts:'Contacts',campaigns:'Campaigns',templates:'Templates',logs:'Email activity',keys:'API keys'})[page];
   if (page === 'logs') loadLogs();
   if (page === 'contacts') loadContacts();
+  if (page === 'campaigns') loadCampaigns();
   if (page === 'templates') loadTemplates();
   if (page === 'keys') loadKeys();
 }
@@ -82,6 +83,10 @@ async function loadContacts() {
   const q = $('contactSearch').value.trim();
   const data = await api('/api/contacts' + (q ? '?q=' + encodeURIComponent(q) : ''));
   $('contactRows').innerHTML = data.contacts.map(contact => '<tr><td>' + escapeHtml(contact.email) + '</td><td>' + escapeHtml([contact.first_name,contact.last_name].filter(Boolean).join(' ')) + '</td><td>' + escapeHtml(contact.status) + '</td><td>' + escapeHtml(dateLabel(contact.created_at)) + '</td><td>' + (contact.status === 'subscribed' ? '<button class="revoke-key" data-unsubscribe-contact="' + contact.id + '">Unsubscribe</button>' : '—') + '</td></tr>').join('') || '<tr><td colspan="5">No contacts found.</td></tr>';
+}
+async function loadCampaigns() {
+ const data=await api('/api/campaigns');
+ $('campaignRows').innerHTML=data.campaigns.map(c=>'<tr><td>'+escapeHtml(c.name)+'</td><td>'+escapeHtml(c.subject)+'</td><td>'+escapeHtml(c.status)+'</td><td>'+escapeHtml(c.recipient_count)+'</td><td>'+escapeHtml(c.sent_count)+'</td><td>'+escapeHtml(c.failed_count)+'</td><td>'+escapeHtml(dateLabel(c.created_at))+'</td></tr>').join('')||'<tr><td colspan="7">No campaigns yet.</td></tr>';
 }
 async function loadTemplates() {
   const data = await api('/api/templates');
@@ -136,6 +141,18 @@ $('sendForm').addEventListener('submit', async event => {
     const result = await api('/api/send', {method:'POST',body:JSON.stringify(Object.fromEntries(form.entries()))});
     $('sendMessage').textContent = result.message; event.currentTarget.reset(); notify('Brevo accepted the email request.'); await loadDashboard();
   } catch(error) { $('sendMessage').textContent = error.message; }
+});
+$('campaignForm').addEventListener('submit',async event=>{
+ event.preventDefault();
+ const form=new FormData(event.currentTarget);
+ const body=Object.fromEntries(form.entries()); body.confirm=form.get('confirm')==='on';
+ $('campaignMessage').textContent='Sending campaign…';
+ try {
+  const result=await api('/api/campaigns',{method:'POST',body:JSON.stringify(body)});
+  $('campaignMessage').textContent='Accepted: '+result.sent+' · Failed: '+result.failed+' · Recipients: '+result.recipientCount;
+  event.currentTarget.reset(); await loadCampaigns(); await loadDashboard();
+  notify('Campaign processing finished for this batch.');
+ } catch(error) { $('campaignMessage').textContent=error.message; }
 });
 $('contactForm').addEventListener('submit', async event => {
   event.preventDefault();
