@@ -8,8 +8,8 @@ if (!url || !authToken) {
   process.exit(1);
 }
 
-// Split only on SQL statement terminators outside quoted strings/comments.
-// Email-template HTML contains CSS semicolons, which must remain untouched.
+// Split only on SQL terminators outside quoted strings and comments.
+// HTML email templates contain CSS semicolons that must be preserved.
 function splitSqlStatements(source) {
   const statements = [];
   let current = "";
@@ -28,7 +28,6 @@ function splitSqlStatements(source) {
       }
       continue;
     }
-
     if (blockComment) {
       if (ch === "*" && next === "/") {
         blockComment = false;
@@ -36,11 +35,9 @@ function splitSqlStatements(source) {
       }
       continue;
     }
-
     if (quote) {
       current += ch;
       if (ch === quote) {
-        // SQL escapes a quote inside a string by doubling it.
         if (next === quote) {
           current += next;
           i += 1;
@@ -50,7 +47,6 @@ function splitSqlStatements(source) {
       }
       continue;
     }
-
     if (ch === "-" && next === "-") {
       lineComment = true;
       i += 1;
