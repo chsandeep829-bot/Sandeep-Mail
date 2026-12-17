@@ -210,6 +210,24 @@ export default {
         }
         return json({ ok:true,message:"Account created. Check your inbox to verify your email before signing in." },201);
       }
+      if (path === "/api/v2/auth/resend-verification" && method === "POST") {
+        if (!await consumeRateLimit(db,await authRateLimitKey(request,env,"resend-verification"),3,3600)) return json({error:"Too many requests. Please wait before trying again."},429);
+        const body=await request.json().catch(()=>({}));
+        const email=clean(body.email,254).toLowerCase();
+        if(validEmail(email) && env.BREVO_API_KEY) {
+          const found=await db.execute({sql:"SELECT id FROM users WHERE email=? AND email_verified_at IS NULL",args:[email]});
+          const account=found.rows[0];
+          if(account) {
+            await db.execute({sql:"UPDATE email_verification_tokens SET used_at=CURRENT_TIMESTAMP WHERE user_id=? AND used_at IS NULL",args:[account.id]});
+            const verificationToken=b64url(crypto.getRandomValues(new Uint8Array(32)));
+            await db.execute({sql:"INSERT INTO email_verification_tokens(user_id,token_hash,expires_at) VALUES(?,?,datetime('now','+24 hours'))",args:[account.id,await sha256(verificationToken)]});
+            const verifyUrl="https://mail.s-d.us.ci/api/v2/auth/verify-email?token="+encodeURIComponent(verificationToken);
+            try { await sendBrevo(env,{to:email,from:clean(env.SMTP_FROM_EMAIL||"info@s-d.us.ci",254),fromName:clean(env.SMTP_FROM_NAME||"Sandeep Mail",100),subject:"Verify your Sandeep Mail account",html:"<p>Please verify your Sandeep Mail email address.</p><p><a href=\""+verifyUrl+"\">Verify email</a></p><p>This link expires in 24 hours.</p>",text:"Verify your Sandeep Mail account: "+verifyUrl}); }
+            catch(error) { console.error("Verification resend failed",clean(error.message,200)); }
+          }
+        }
+        return json({ok:true,message:"If your account needs verification, a new link will be sent."});
+      }
       if (path === "/api/v2/auth/verify-email" && method === "GET") {
         if (!await consumeRateLimit(db,await authRateLimitKey(request,env,"verify"),10,3600)) return new Response("Too many verification attempts. Please try later.",{status:429});
         const token = clean(url.searchParams.get("token"),200);
@@ -267,7 +285,7 @@ export default {
       }
 
       const isPublicSend = path === "/api/v1/emails" && method === "POST";
-      const isPublicV2Auth = path === "/api/v2/auth/register" || path === "/api/v2/auth/login" || path === "/api/v2/auth/verify-email" || path === "/api/v2/auth/forgot-password" || path === "/api/v2/auth/reset-password";
+      const isPublicV2Auth = path === "/api/v2/auth/register" || path === "/api/v2/auth/login" || path === "/api/v2/auth/verify-email" || path === "/api/v2/auth/resend-verification" || path === "/api/v2/auth/forgot-password" || path === "/api/v2/auth/reset-password";
       let user = null;
       let workspaceUser = null;
       if (path.startsWith("/api/v2/") && !isPublicV2Auth) {
