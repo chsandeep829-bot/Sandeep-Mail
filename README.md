@@ -82,7 +82,16 @@ The Cloudflare API token needs permission to edit Workers and manage Worker secr
 
 ## Data migration warning
 
-The previous Express application stored data in a local SQLite file (usually `data/sandeep-mail.db` or a Docker volume). Creating a Turso database does **not** automatically copy that SQLite data. Keep a backup of the old database. Import existing mail logs, templates and API key records before retiring the old host. Existing API key hashes can be retained; do not export plaintext secrets.
+The previous Express application stored data in a local SQLite file (usually `data/sandeep-mail.db` or a Docker volume). Creating a Turso database does **not** automatically copy that SQLite data. Keep a backup of the old database and import it before retiring the old host. The importer preserves mail logs, templates, API key hashes and legacy webhook event hashes; it does not export plaintext API keys.
+
+After downloading a consistent copy of the SQLite file to a trusted machine, install dependencies, apply the Turso schema, then run:
+
+```bash
+TURSO_DATABASE_URL='libsql://your-db.turso.io' TURSO_AUTH_TOKEN='your-token' npm run db:migrate
+TURSO_DATABASE_URL='libsql://your-db.turso.io' TURSO_AUTH_TOKEN='your-token' npm run db:import-sqlite -- ./sandeep-mail.db
+```
+
+The importer uses `INSERT OR IGNORE` and retains existing IDs, so rerunning it will not duplicate already imported rows. Do not expose the database file or Turso token.
 
 ## Legacy deployment
 
