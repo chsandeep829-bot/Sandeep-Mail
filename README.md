@@ -73,6 +73,7 @@ The Cloudflare API token needs permission to edit Workers and manage Worker secr
 - `DELETE /api/keys/:id`
 - `GET /api/dashboard`
 - `POST /api/send` (admin session)
+- `POST /api/email/test` (admin session; requires explicit `confirm: true`)
 - `POST /api/v1/emails` (X-API-Key)
 - `GET/POST /api/templates`
 - `DELETE /api/templates/:id`
