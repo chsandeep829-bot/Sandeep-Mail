@@ -92,6 +92,52 @@ async function loadTemplates() {
   const data = await api('/api/templates');
   $('templateList').innerHTML = data.templates.map(t => '<article class="template-card"><h4>' + escapeHtml(t.name) + '</h4><p>' + escapeHtml(t.subject) + '</p><div class="template-actions"><button class="secondary" data-use-template="' + t.id + '">Use template</button><button data-delete-template="' + t.id + '">Delete</button></div></article>').join('') || '<p class="muted">No templates saved yet.</p>';
 }
+function showAuthForm(name) {
+  ['loginForm','registerForm','forgotForm','resetForm'].forEach(id => $(id).classList.toggle('hidden', id !== name));
+  $('loginError').textContent = '';
+}
+$('showRegister').addEventListener('click', () => showAuthForm('registerForm'));
+$('showForgot').addEventListener('click', () => showAuthForm('forgotForm'));
+$('backToLoginFromRegister').addEventListener('click', () => showAuthForm('loginForm'));
+$('backToLoginFromForgot').addEventListener('click', () => showAuthForm('loginForm'));
+$('registerForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const form = new FormData(event.currentTarget);
+  $('registerMessage').textContent = 'Creating your account…';
+  try {
+    const response = await fetch('/api/v2/auth/register', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(form.entries()))});
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Registration failed.');
+    $('registerMessage').textContent = data.message || 'Account created. Check your email to verify it, then sign in.';
+    event.currentTarget.reset();
+  } catch (error) { $('registerMessage').textContent = error.message; }
+});
+$('forgotForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const email = new FormData(event.currentTarget).get('email');
+  $('forgotMessage').textContent = 'Requesting reset link…';
+  try {
+    const response = await fetch('/api/v2/auth/forgot-password', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email})});
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Could not request password reset.');
+    $('forgotMessage').textContent = data.message || 'If the account exists, a reset link will be sent.';
+  } catch (error) { $('forgotMessage').textContent = error.message; }
+});
+$('resetForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  const password = new FormData(event.currentTarget).get('password');
+  const resetToken = new URLSearchParams(location.search).get('reset') || '';
+  if (!resetToken) { $('resetMessage').textContent = 'Reset link is missing or invalid. Request a new one.'; return; }
+  try {
+    const response = await fetch('/api/v2/auth/reset-password', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:resetToken,password})});
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || 'Password reset failed.');
+    $('resetMessage').textContent = data.message || 'Password updated. You can now sign in.';
+    history.replaceState(null, '', location.pathname);
+    event.currentTarget.reset();
+    setTimeout(() => showAuthForm('loginForm'), 1200);
+  } catch (error) { $('resetMessage').textContent = error.message; }
+});
 $('loginForm').addEventListener('submit', async event => {
   event.preventDefault(); $('loginError').textContent = '';
   const form = new FormData(event.currentTarget);
