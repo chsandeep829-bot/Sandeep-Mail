@@ -266,7 +266,7 @@ export default {
           if(account && account.email_verified_at && env.BREVO_API_KEY) {
             const resetToken=b64url(crypto.getRandomValues(new Uint8Array(32)));
             await db.execute({sql:"INSERT INTO password_reset_tokens(user_id,token_hash,expires_at) VALUES(?,?,datetime('now','+1 hour'))",args:[account.id,await sha256(resetToken)]});
-            const resetUrl="https://mail.s-d.us.ci/portal.html?reset="+encodeURIComponent(resetToken);
+            const resetUrl="https://mail.s-d.us.ci/?reset="+encodeURIComponent(resetToken);
             try { await sendBrevo(env,{to:email,from:clean(env.SMTP_FROM_EMAIL||"info@s-d.us.ci",254),fromName:clean(env.SMTP_FROM_NAME||"Sandeep Mail",100),subject:"Reset your Sandeep Mail password",html:"<p>We received a request to reset your password.</p><p><a href=\""+resetUrl+"\">Reset password</a></p><p>This link expires in one hour. If you did not request this, ignore this email.</p>",text:"Reset your Sandeep Mail password: "+resetUrl}); }
             catch(error) { console.error("Password reset email failed",clean(error.message,200)); }
           }
