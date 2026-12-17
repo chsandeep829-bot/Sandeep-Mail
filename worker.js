@@ -102,6 +102,18 @@ async function sendBrevo(env, { to, from, fromName, subject, html, text }) {
   }
   return clean(result.messageId || "", 200);
 }
+async function consumeRateLimit(db, bucketKey, limit, windowSeconds) {
+  const modifier = "-" + Number(windowSeconds) + " seconds";
+  const result = await db.execute({
+    sql: "INSERT INTO auth_rate_limits(bucket_key,window_started_at,request_count) VALUES(?,CURRENT_TIMESTAMP,1) ON CONFLICT(bucket_key) DO UPDATE SET request_count=CASE WHEN window_started_at<=datetime('now',?) THEN 1 ELSE request_count+1 END, window_started_at=CASE WHEN window_started_at<=datetime('now',?) THEN CURRENT_TIMESTAMP ELSE window_started_at END, updated_at=CURRENT_TIMESTAMP RETURNING request_count",
+    args: [bucketKey,modifier,modifier]
+  });
+  return Number(result.rows[0]?.request_count || 0) <= limit;
+}
+async function authRateLimitKey(request, env, route) {
+  const ip = request.headers.get("cf-connecting-ip") || "unknown";
+  return route + ":" + await sha256(ip + "|" + (env.JWT_SECRET || "sandeep-mail"));
+}
 async function processEmailJobs(env) {
   const db = dbFor(env);
   try {
@@ -171,6 +183,7 @@ export default {
       }
 
       if (path === "/api/v2/auth/register" && method === "POST") {
+        if (!await consumeRateLimit(db,await authRateLimitKey(request,env,"register"),5,3600)) return json({error:"Too many attempts. Please wait before trying again."},429);
         const body = await request.json().catch(() => ({}));
         const email = clean(body.email, 254).toLowerCase();
         const password = typeof body.password === "string" ? body.password : "";
@@ -198,6 +211,7 @@ export default {
         return json({ ok:true,message:"Account created. Check your inbox to verify your email before signing in." },201);
       }
       if (path === "/api/v2/auth/verify-email" && method === "GET") {
+        if (!await consumeRateLimit(db,await authRateLimitKey(request,env,"verify"),10,3600)) return new Response("Too many verification attempts. Please try later.",{status:429});
         const token = clean(url.searchParams.get("token"),200);
         if (!token) return new Response("Verification token is missing.",{status:400});
         const found = await db.execute({sql:"SELECT id,user_id FROM email_verification_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>CURRENT_TIMESTAMP",args:[await sha256(token)]});
@@ -208,6 +222,7 @@ export default {
         return new Response("Your email is verified. You can now sign in to Sandeep Mail.",{headers:{"content-type":"text/plain; charset=utf-8"}});
       }
       if (path === "/api/v2/auth/forgot-password" && method === "POST") {
+        if (!await consumeRateLimit(db,await authRateLimitKey(request,env,"forgot"),3,3600)) return json({error:"Too many attempts. Please wait before trying again."},429);
         const body=await request.json().catch(()=>({}));
         const email=clean(body.email,254).toLowerCase();
         if(validEmail(email)) {
@@ -224,6 +239,7 @@ export default {
         return json({ok:true,message:"If an eligible account exists, a password reset link will be sent."});
       }
       if (path === "/api/v2/auth/reset-password" && method === "POST") {
+        if (!await consumeRateLimit(db,await authRateLimitKey(request,env,"reset"),5,3600)) return json({error:"Too many attempts. Please wait before trying again."},429);
         const body=await request.json().catch(()=>({}));
         const token=clean(body.token,200);
         const password=typeof body.password==="string"?body.password:"";
@@ -237,6 +253,7 @@ export default {
       }
 
       if (path === "/api/v2/auth/login" && method === "POST") {
+        if (!await consumeRateLimit(db,await authRateLimitKey(request,env,"login"),10,900)) return json({error:"Too many attempts. Please wait before trying again."},429);
         const body = await request.json().catch(() => ({}));
         const email = clean(body.email,254).toLowerCase();
         const password = typeof body.password === "string" ? body.password : "";
@@ -269,12 +286,12 @@ export default {
         if (!expected || supplied !== expected) return json({error:"Webhook authentication failed."},401);
         const event = await request.json().catch(()=>null);
         if (!event || typeof event !== "object") return json({error:"Invalid webhook payload."},400);
-        const eventType = clean(event.event || event.type,80).toLowerCase();
+        const eventType = clean(event.event || event.type,80).replace(/[\\s-]+/g,"").toLowerCase();
         const messageId = clean(event["message-id"] || event.messageId || event.message_id,250);
         const eventHash = await sha256(JSON.stringify(event));
         try { await db.execute({sql:"INSERT INTO provider_events(event_hash,provider_message_id,event_type,payload_json) VALUES(?,?,?,?)",args:[eventHash,messageId||null,eventType,JSON.stringify(event).slice(0,20000)]}); }
         catch { return json({ok:true,duplicate:true}); }
-        const statuses = {delivered:"delivered",hard_bounce:"bounced",soft_bounce:"delayed",blocked:"held",spam:"bounced",deferred:"delayed",invalid:"failed"};
+        const statuses = {delivered:"delivered",hardbounce:"bounced",hard_bounce:"bounced",softbounce:"delayed",soft_bounce:"delayed",blocked:"held",spam:"bounced",deferred:"delayed",invalid:"failed",request:"pending"};
         const deliveryStatus = statuses[eventType];
         if (messageId && deliveryStatus) {
           const details = clean(event.reason || event.description || eventType,500);
@@ -342,7 +359,8 @@ export default {
         const stats=await db.execute({sql:"SELECT COUNT(*) total,SUM(CASE WHEN status='sent' THEN 1 ELSE 0 END) accepted,SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) failed FROM mail_logs WHERE workspace_id=? AND created_at>=datetime('now','-30 days')",args:[workspaceUser.workspaceId]});
         const keys=await db.execute({sql:"SELECT COUNT(*) n FROM api_keys WHERE workspace_id=? AND revoked_at IS NULL",args:[workspaceUser.workspaceId]});
         const domains=await db.execute({sql:"SELECT COUNT(*) n FROM verified_domains WHERE workspace_id=? AND verified_at IS NOT NULL",args:[workspaceUser.workspaceId]});
-        return json({stats:stats.rows[0],activeKeys:Number(keys.rows[0]?.n||0),verifiedDomains:Number(domains.rows[0]?.n||0),limits:{freeDailyEmails:100}});
+        const plan=await db.execute({sql:"SELECT plan FROM workspaces WHERE id=?",args:[workspaceUser.workspaceId]});
+        return json({stats:{...stats.rows[0],plan:plan.rows[0]?.plan||"free"},activeKeys:Number(keys.rows[0]?.n||0),verifiedDomains:Number(domains.rows[0]?.n||0),limits:{freeDailyEmails:100}});
       }
 
       if (path === "/api/contacts" && method === "GET") {
@@ -465,7 +483,9 @@ export default {
           const found = await db.execute({ sql: "SELECT k.id,k.key_hash,k.workspace_id,w.plan FROM api_keys k LEFT JOIN workspaces w ON w.id=k.workspace_id WHERE k.prefix=? AND k.revoked_at IS NULL LIMIT 1", args: [prefix] });
           const row = found.rows[0];
           if (!row || !row.workspace_id || await sha256(raw) !== row.key_hash) return json({ error: "Invalid or revoked API key. Create a customer workspace API key in the developer portal." }, 401);
-          const senderDomain = fromDomain(body.from || env.SMTP_FROM_EMAIL || "info@s-d.us.ci");
+          const requestedFrom = clean(body.from,254);
+          if (!validEmail(requestedFrom)) return json({error:"A valid from email address on your verified domain is required."},400);
+          const senderDomain = fromDomain(requestedFrom);
           const verified = await db.execute({sql:"SELECT id FROM verified_domains WHERE workspace_id=? AND domain=? AND verified_at IS NOT NULL",args:[row.workspace_id,senderDomain]});
           if (!verified.rows.length) return json({error:"Verify the sender domain in your workspace before sending from it."},403);
           const daily = await db.execute({sql:"SELECT COUNT(*) n FROM mail_logs WHERE workspace_id=? AND status IN ('sent','queued') AND created_at>=datetime('now','start of day')",args:[row.workspace_id]});
