@@ -78,7 +78,7 @@ function splitSqlStatements(source) {
 
 const client = createClient({ url, authToken });
 try {
-  for (const file of ["0001_initial.sql", "0002_seed_email_templates.sql", "0003_contacts.sql", "0004_campaigns.sql", "0005_multi_tenant_accounts.sql"]) {
+  for (const file of ["0001_initial.sql", "0002_seed_email_templates.sql", "0003_contacts.sql", "0004_campaigns.sql", "0005_multi_tenant_accounts.sql", "0006_email_jobs_and_events.sql"]) {
     const migration = await readFile(new URL("../migrations/" + file, import.meta.url), "utf8");
     const statements = splitSqlStatements(migration);
     for (const sql of statements) await client.execute(sql);
