@@ -79,6 +79,32 @@ Push to `main` or manually run **Deploy Sandeep Mail to Cloudflare Workers** fro
 
 The Cloudflare API token needs permission to edit Workers and manage Worker secrets for the selected account. The custom domain `mail.s-d.us.ci` must be in the same Cloudflare account and available for Worker custom-domain routing.
 
+### Sending to one recipient vs multiple recipients
+
+`POST /api/v1/emails` is the transactional send endpoint and currently accepts **one `to` email address per request**. This is a per-request limit, not a one-user account limit: every registered customer/workspace can create its own API key and call this endpoint independently. The sender (`from`) must belong to a domain verified in that same workspace.
+
+Example (replace the placeholders with the customer's own API key, verified sender address and recipient):
+
+```bash
+curl -X POST https://mail.s-d.us.ci/api/v1/emails \\
+  -H "Content-Type: application/json" \\
+  -H "X-API-Key: sm_live_YOUR_WORKSPACE_API_KEY" \\
+  -d '{"from":"hello@your-verified-domain.com","to":"recipient@example.com","subject":"Hello","html":"<h1>Hello</h1>"}'
+```
+
+For sending to a **list of recipients**, first add consented contacts to the customer's workspace using `POST /api/v2/contacts`, then create a campaign using `POST /api/v2/campaigns`. The campaign sends to the workspace's subscribed contacts (up to 1,000 per campaign in this release), adds unsubscribe links, and queues delivery. Campaign creation requires a customer session, a verified sender domain, and explicit `confirm: true`.
+
+Example campaign request (send to the subscribed contacts already stored in that workspace):
+
+```bash
+curl -X POST https://mail.s-d.us.ci/api/v2/campaigns \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer YOUR_CUSTOMER_SESSION_TOKEN" \\
+  -d '{"name":"Product update","from":"hello@your-verified-domain.com","subject":"Our latest update","html":"<h1>Hello {{name}}</h1><p>Here is our update.</p>","confirm":true}'
+```
+
+This release does not accept a `to` array on `/api/v1/emails`; use workspace campaigns for a consent-based multi-recipient send.
+
 ### Customer workspace API (multi-user)
 
 - `POST /api/v2/auth/register` — create a customer account and workspace; sends an email verification link.
