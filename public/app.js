@@ -1,6 +1,8 @@
 const $ = (id) => document.getElementById(id);
 let token = sessionStorage.getItem('sm_token') || '';
 let toastTimer;
+let logPage = 1;
+let logSearchTimer;
 function notify(message) {
   const el = $('toast'); el.textContent = message; el.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
@@ -50,9 +52,16 @@ async function loadDashboard() {
   $('recentRows').innerHTML = rows || '<tr><td colspan="4">No activity yet.</td></tr>';
 }
 async function loadLogs() {
-  const data = await api('/api/dashboard');
-  const rows = data.recent.map(row => '<tr><td>' + escapeHtml(row.recipient) + '</td><td>' + escapeHtml(row.sender) + '</td><td>' + escapeHtml(row.subject) + '</td><td>' + statusBadge(row.status) + '</td><td>' + escapeHtml(row.postal_message_id || row.error || '—') + '</td><td>' + escapeHtml(dateLabel(row.created_at)) + '</td></tr>').join('');
-  $('logRows').innerHTML = rows || '<tr><td colspan="6">No activity yet.</td></tr>';
+  const q = $('logSearch').value.trim();
+  const status = $('logStatus').value;
+  const params = new URLSearchParams({page:String(logPage),limit:'20',q,status});
+  const data = await api('/api/logs?' + params.toString());
+  const rows = data.rows.map(row => '<tr><td>' + escapeHtml(row.recipient) + '</td><td>' + escapeHtml(row.sender) + '</td><td>' + escapeHtml(row.subject) + '</td><td>' + statusBadge(row.status) + '</td><td>' + escapeHtml(row.postal_message_id || row.error || '—') + '</td><td>' + escapeHtml(dateLabel(row.created_at)) + '</td></tr>').join('');
+  $('logRows').innerHTML = rows || '<tr><td colspan="6">No matching activity.</td></tr>';
+  const p = data.pagination;
+  $('logPageInfo').textContent = p.total ? 'Page ' + p.page + ' of ' + p.pages + ' · ' + p.total + ' records' : 'No records';
+  $('logPrev').disabled = !p.hasPrevious;
+  $('logNext').disabled = !p.hasNext;
 }
 async function loadKeys() {
   const data = await api('/api/keys');
@@ -95,6 +104,14 @@ $('apiKeyList').addEventListener('click', async event => {
 });
 document.querySelectorAll('.nav-link').forEach(button => button.addEventListener('click', () => navigate(button.dataset.page)));
 document.querySelectorAll('[data-go]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.go)));
+$('logSearch').addEventListener('input', () => {
+  clearTimeout(logSearchTimer);
+  logSearchTimer = setTimeout(() => { logPage = 1; loadLogs().catch(error => notify(error.message)); }, 300);
+});
+$('logStatus').addEventListener('change', () => { logPage = 1; loadLogs().catch(error => notify(error.message)); });
+$('logPrev').addEventListener('click', () => { if (logPage > 1) { logPage--; loadLogs().catch(error => notify(error.message)); } });
+$('logNext').addEventListener('click', () => { logPage++; loadLogs().catch(error => notify(error.message)); });
+
 $('sendForm').addEventListener('submit', async event => {
   event.preventDefault(); const form = new FormData(event.currentTarget);
   $('sendMessage').textContent = 'Sending…';
