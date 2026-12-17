@@ -14,7 +14,7 @@ Sandeep Mail is an open-source, self-hosted email dashboard by **Sandeep Develop
 - Send HTML and plain-text email through a Postal server API
 - SQLite persistence for send attempts and templates
 - Create, delete and load reusable HTML templates with prompted `{{variable}}` substitution
-- Export up to 5,000 recent activity records as CSV
+- Search and filter email activity with pagination; export up to 5,000 recent records as CSV
 - Create, list and revoke API keys; only SHA-256 hashes are stored
 - Server-side API endpoint at `POST /api/v1/emails` with `X-API-Key` authentication and rate limiting
 - Docker image and Compose configuration
