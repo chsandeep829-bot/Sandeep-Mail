@@ -6,6 +6,7 @@ const jwt = require('jsonwebtoken');
 const Database = require('better-sqlite3');
 const path = require('path');
 const fs = require('fs');
+const crypto = require('crypto');
 
 const required = ['JWT_SECRET', 'ADMIN_EMAIL', 'ADMIN_PASSWORD'];
 for (const key of required) {
@@ -35,6 +36,15 @@ db.exec(`
     postal_message_id TEXT,
     error TEXT,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE TABLE IF NOT EXISTS api_keys (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    prefix TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    last_used_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    revoked_at TEXT
   );
   CREATE TABLE IF NOT EXISTS templates (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -73,6 +83,23 @@ function cleanText(value, max = 500) {
 function validEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
+function apiKeyAuth(req, res, next) {
+  const raw = req.headers['x-api-key'];
+  if (typeof raw !== 'string' || !raw.startsWith('sm_live_')) {
+    return res.status(401).json({ error: 'A valid X-API-Key header is required.' });
+  }
+  const digest = crypto.createHash('sha256').update(raw).digest('hex');
+  const row = db.prepare('SELECT id, key_hash FROM api_keys WHERE prefix = ? AND revoked_at IS NULL').get(raw.slice(0, 16));
+  if (!row) return res.status(401).json({ error: 'Invalid or revoked API key.' });
+  const expected = Buffer.from(row.key_hash, 'hex');
+  const actual = Buffer.from(digest, 'hex');
+  if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
+    return res.status(401).json({ error: 'Invalid or revoked API key.' });
+  }
+  db.prepare('UPDATE api_keys SET last_used_at = CURRENT_TIMESTAMP WHERE id = ?').run(row.id);
+  req.apiKeyId = row.id;
+  next();
+}
 function postalUrl() {
   const base = (process.env.POSTAL_BASE_URL || '').replace(/\/+$/, '');
   if (!/^https:\/\//i.test(base)) throw new Error('Configure POSTAL_BASE_URL with your HTTPS Postal URL.');
@@ -90,6 +117,25 @@ app.post('/api/auth/login', loginLimiter, async (req, res) => {
   res.json({ token, user: { email: adminEmail }, expiresIn: 28800 });
 });
 app.get('/api/auth/me', auth, (req, res) => res.json({ user: { email: req.user.email } }));
+
+app.get('/api/keys', auth, (_req, res) => {
+  const keys = db.prepare('SELECT id, name, prefix, last_used_at, created_at FROM api_keys WHERE revoked_at IS NULL ORDER BY id DESC').all();
+  res.json({ keys });
+});
+app.post('/api/keys', auth, (req, res) => {
+  const name = cleanText(req.body.name, 80);
+  if (!name) return res.status(400).json({ error: 'Enter a name for this API key.' });
+  const secret = 'sm_live_' + crypto.randomBytes(32).toString('hex');
+  const prefix = secret.slice(0, 16);
+  const digest = crypto.createHash('sha256').update(secret).digest('hex');
+  const result = db.prepare('INSERT INTO api_keys (name, prefix, key_hash) VALUES (?, ?, ?)').run(name, prefix, digest);
+  res.status(201).json({ id: result.lastInsertRowid, name, prefix, apiKey: secret, warning: 'Copy this key now. It cannot be shown again.' });
+});
+app.delete('/api/keys/:id', auth, (req, res) => {
+  const result = db.prepare('UPDATE api_keys SET revoked_at = CURRENT_TIMESTAMP WHERE id = ? AND revoked_at IS NULL').run(Number(req.params.id));
+  if (!result.changes) return res.status(404).json({ error: 'Active API key not found.' });
+  res.json({ ok: true });
+});
 
 app.get('/api/dashboard', auth, (_req, res) => {
   const total = db.prepare('SELECT COUNT(*) AS n FROM mail_logs').get().n;
@@ -130,6 +176,40 @@ app.post('/api/send', auth, async (req, res) => {
     const message = cleanText(error.message || 'Postal request failed.', 500);
     db.prepare("INSERT INTO mail_logs (recipient,sender,subject,status,error) VALUES (?,?,?,'failed',?)").run(to, from, subject, message);
     res.status(502).json({ error: message });
+  }
+});
+
+
+app.post('/api/v1/emails', apiKeyAuth, async (req, res) => {
+  const to = cleanText(req.body.to, 254);
+  const subject = cleanText(req.body.subject, 200);
+  const html = typeof req.body.html === 'string' ? req.body.html.slice(0, 200000) : '';
+  const textBody = typeof req.body.text === 'string' ? req.body.text.slice(0, 100000) : '';
+  const from = cleanText(req.body.from || process.env.DEFAULT_FROM_EMAIL, 254);
+  const fromName = cleanText(req.body.fromName || process.env.POSTAL_FROM_NAME || 'Sandeep Mail', 100);
+  if (!validEmail(to) || !validEmail(from) || !subject || (!html && !textBody)) {
+    return res.status(400).json({ error: 'Provide valid recipient/from addresses, a subject, and an HTML or text body.' });
+  }
+  if (!process.env.POSTAL_API_KEY) return res.status(503).json({ error: 'Postal is not configured.' });
+  try {
+    const response = await fetch(postalUrl(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Server-API-Key': process.env.POSTAL_API_KEY },
+      body: JSON.stringify({ to: [to], from, sender: fromName, subject, html_body: html || undefined, plain_body: textBody || undefined })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.status === 'error') {
+      const message = cleanText(result.message || result.error || `Postal returned HTTP ${response.status}`, 500);
+      db.prepare("INSERT INTO mail_logs (recipient,sender,subject,status,error) VALUES (?,?,?,'failed',?)").run(to, from, subject, message);
+      return res.status(502).json({ error: message });
+    }
+    const messageId = cleanText(result.message_id || result.data?.message_id || '', 200);
+    db.prepare("INSERT INTO mail_logs (recipient,sender,subject,status,postal_message_id) VALUES (?,?,?,'sent',?)").run(to, from, subject, messageId);
+    return res.status(202).json({ ok: true, message: 'Accepted by Postal for delivery.', messageId });
+  } catch (error) {
+    const message = cleanText(error.message || 'Postal request failed.', 500);
+    db.prepare("INSERT INTO mail_logs (recipient,sender,subject,status,error) VALUES (?,?,?,'failed',?)").run(to, from, subject, message);
+    return res.status(502).json({ error: message });
   }
 });
 
